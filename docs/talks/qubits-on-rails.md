@@ -48,7 +48,8 @@ The speaker's outline has four parts, in this order.
 3. **The routing problem.** Stated as a multi-agent routing problem that is
    more restrictive than the standard one because of the AOD constraint.
 4. **Extension to two AODs.** Executing the forward and backward moves with
-   two AODs turns routing into a token swapping problem.
+   two AODs turns routing into a token swapping problem. The only solution
+   approach covered in any detail is the Beneš network version.
 
 ### How each idea is explained
 
@@ -84,7 +85,10 @@ figures, since most of them were chosen because they are easy to picture.
 - **Two AODs.** With two AODs, the forward and backward moves along a lane can
   be executed at the same time, which exchanges the atoms at its two ends.
   Lane routing then becomes a token swapping problem on the lane graph, and
-  the rectangle constraint determines which swaps are available.
+  the rectangle constraint determines which swaps are available. The speaker
+  wants this part kept short, with the Beneš network version as the one
+  approach that gets explained. The speaker has not yet said how that version
+  works, so ask for the explanation instead of reconstructing it.
 
 ### Wording rules the speaker set
 
@@ -118,10 +122,16 @@ figures, since most of them were chosen because they are easy to picture.
   (site, word, and zone buses). The speaker's graph definition replaced the
   sentence that mentioned zones. Introduce these concepts on a slide only if
   that slide needs them, and ask the speaker first.
-- **The two-AOD material is a proposed extension.** Present it as a direction,
-  following the speaker's outline. The description of the mechanism
-  (simultaneous forward and backward moves exchanging the atoms at a lane's
-  ends) comes from the speaker's outline and was not checked against the code.
+- **The two-AOD material is not implemented in this repository.** The speaker
+  confirmed this. The work lives in a separate repository that was not
+  available when this brief was written, so nothing here about it has been
+  checked against code. The description of the mechanism (simultaneous forward
+  and backward moves exchanging the atoms at a lane's ends) comes from the
+  speaker's outline.
+- **Keep the two-AOD part brief.** The speaker does not want to go into detail
+  on the token swapping work, with one exception: the Beneš network version.
+  Do not survey other token swapping algorithms or results. Get the content
+  for the Beneš network slides from the speaker.
 
 ### Where to look in this repository
 
