@@ -110,6 +110,10 @@ jobs:
             const prNum = process.env.PR_NUM;
             const origTitle = process.env.ORIG_TITLE || '';
             const carryLabels = JSON.parse(process.env.ORIG_LABELS || '[]');
+            // Must match the label release-tag.yml gates on, which reads the
+            // same repository variable. Hardcoding it here would advertise a
+            // label that does nothing the moment anyone sets RELEASE_LABEL.
+            const releaseLabel = process.env.RELEASE_LABEL;
 
             execSync('git config user.name "github-actions[bot]"');
             execSync('git config user.email "github-actions[bot]@users.noreply.github.com"');
@@ -180,7 +184,7 @@ jobs:
                   title: backportTitle,
                   head: backportBranch,
                   base: branch,
-                  body: `Automated backport of PR #${prNum} (${commit}) to \`${branch}\`.`
+                  body: `Automated backport of PR #${prNum} (${commit}) to \`${branch}\`.\n\nAdd the \`${releaseLabel}\` label before merging to cut a patch release from this branch. Without it this merges without releasing, and ships with whichever later backport is labelled.`
                 });
                 core.info(`Created backport PR #${pr.data.number} for ${branch}`);
                 // Carry the original PR's labels so the backport is categorized
@@ -261,3 +265,4 @@ jobs:
           # never inject into the github-script body.
           ORIG_TITLE: ${{ steps.versions.outputs.orig_title }}
           ORIG_LABELS: ${{ steps.versions.outputs.orig_labels }}
+          RELEASE_LABEL: ${{ vars.RELEASE_LABEL || 'release-patch' }}
