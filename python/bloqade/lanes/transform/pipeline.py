@@ -55,8 +55,9 @@ class PhysicalPipeline:
     """Compile a physical squin kernel to the move dialect.
 
     Qubits are lowered to place.NewPinnedQubit; no logical initialization
-    sequence is inserted.  Validates that the kernel has exactly one terminal
-    measure covering all allocated qubits (post-unroll).
+    sequence is inserted.  Validates (post-unroll) that the kernel has exactly
+    one terminal measure covering all allocated qubits, and that no gate names
+    the same qubit twice.
 
     ``arch_spec`` is the single source of truth: when ``layout_heuristic`` or
     ``placement_strategy`` are ``None`` (the default), they are constructed in

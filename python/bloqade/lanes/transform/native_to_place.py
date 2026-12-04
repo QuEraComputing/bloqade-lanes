@@ -31,6 +31,7 @@ from bloqade.lanes.validation.address import get_validation
 from bloqade.lanes.validation.const_address import ConstAddressValidation
 from bloqade.lanes.validation.duplicate_address import DuplicateAddressValidation
 from bloqade.lanes.validation.flat_block import FlatBlockValidation
+from bloqade.lanes.validation.native_nocloning import NativeNoCloningValidation
 from bloqade.lanes.validation.qubit_register import QubitRegisterValidation
 from bloqade.lanes.validation.steane import SteaneLogicalValidation
 from bloqade.lanes.validation.terminal_measure import (
@@ -66,7 +67,7 @@ class NativeToPlaceBase:
 
     * ``_post_unroll_validation(out)`` — called after ``AggressiveUnroll``,
       before ``ScfToCfRule``.  Default is a no-op.  Physical subclass runs
-      ``PhysicalTerminalMeasurementValidation``.
+      ``PhysicalTerminalMeasurementValidation`` and ``NativeNoCloningValidation``.
 
     * ``_lower_qubits(out)`` — called after the optional address/duplicate
       validation block.  Must be overridden: raises ``NotImplementedError``.
@@ -232,7 +233,12 @@ class PhysicalNativeToPlace(NativeToPlaceBase):
     def _post_unroll_validation(self, out: Method, no_raise: bool) -> None:
         if no_raise:
             return
-        suite = ValidationSuite([PhysicalTerminalMeasurementValidation])
+        # No-cloning runs here, on the flat native IR, rather than on the
+        # source kernel as LogicalNativeToPlace does: a physical kernel need not
+        # be flat on entry, and the upstream pass only sees gates that are.
+        suite = ValidationSuite(
+            [PhysicalTerminalMeasurementValidation, NativeNoCloningValidation]
+        )
         suite.validate(out).raise_if_invalid()
 
     def _lower_qubits(self, out: Method) -> None:
