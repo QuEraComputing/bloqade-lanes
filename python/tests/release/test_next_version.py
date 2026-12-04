@@ -32,6 +32,8 @@ def test_parse_version_parses_zero_patch():
         "0.13",
         "v0.13.1",
         "",
+        "0.013.1",  # leading zero: invalid SemVer, so Cargo rejects it
+        "00.13.1",
     ],
 )
 def test_parse_version_refuses_non_bare_versions(bad):
@@ -293,7 +295,17 @@ def test_lock_form_spells_the_two_shapes_this_repo_uses(version, spelled):
 
 @pytest.mark.parametrize(
     "bad",
-    ["0.14.0.dev0", "0.14.0-dev1", "0.14.0rc1", "0.14", "v0.14.0", "", "0.14.0\n"],
+    [
+        "0.14.0.dev0",
+        "0.14.0-dev1",
+        "0.14.0rc1",
+        "0.14",
+        "v0.14.0",
+        "",
+        "0.14.0\n",
+        "01.2.3",  # leading zeros: Cargo rejects these as invalid SemVer
+        "0.14.00-dev",
+    ],
 )
 def test_lock_form_refuses_anything_else(bad):
     assert nv.lock_form(bad) is None
@@ -460,7 +472,7 @@ def test_set_dev_version_is_normalized_only_in_uv_lock(tmp_path):
     assert nv.read_lock_version(files["uv.lock"], "bloqade-lanes") == "0.15.0.dev0"
 
 
-@pytest.mark.parametrize("bad", ["0.15.0.dev0", "0.15", "v0.15.0"])
+@pytest.mark.parametrize("bad", ["0.15.0.dev0", "0.15", "v0.15.0", "01.2.3"])
 def test_set_refuses_other_shapes_with_exit_2(tmp_path, bad):
     root = make_root(tmp_path)
     before = snapshot(root)

@@ -51,7 +51,12 @@ BRANCH_RE = re.compile(r"^release-(\d+)-(\d+)$")  # release-0-13
 TAG_PREFIX = "v"  # v0.13.1
 # ----------------------------------------------------------------------------
 
-VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+# Canonical numeric components only: 0, or no leading zero. SemVer -- and so
+# Cargo -- rejects "01.2.3", and PEP 440 would quietly normalize it to "1.2.3"
+# in uv.lock, so the three files would disagree about a version that is not
+# valid in one of them anyway.
+_NUM = r"(0|[1-9]\d*)"
+VERSION_RE = re.compile(rf"^{_NUM}\.{_NUM}\.{_NUM}$")
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -200,7 +205,7 @@ def write_lock_version(text: str, name: str, version: str) -> str:
     return _replace(text, _locate_lock_entry(text, name), version)
 
 
-DEV_RE = re.compile(r"^(\d+\.\d+\.\d+)-dev$")
+DEV_RE = re.compile(rf"^({_NUM}\.{_NUM}\.{_NUM})-dev$")
 
 
 def lock_form(version: str) -> str | None:
