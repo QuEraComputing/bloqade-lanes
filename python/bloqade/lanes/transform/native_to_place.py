@@ -66,7 +66,8 @@ class NativeToPlaceBase:
 
     * ``_post_unroll_validation(out)`` — called after ``AggressiveUnroll``,
       before ``ScfToCfRule``.  Default is a no-op.  Physical subclass runs
-      ``PhysicalTerminalMeasurementValidation``.
+      ``PhysicalTerminalMeasurementValidation`` and
+      ``FlatKernelNoCloningValidation``.
 
     * ``_lower_qubits(out)`` — called after the optional address/duplicate
       validation block.  Must be overridden: raises ``NotImplementedError``.
@@ -232,7 +233,16 @@ class PhysicalNativeToPlace(NativeToPlaceBase):
     def _post_unroll_validation(self, out: Method, no_raise: bool) -> None:
         if no_raise:
             return
-        suite = ValidationSuite([PhysicalTerminalMeasurementValidation])
+        # No-cloning runs here, on the flat native IR, rather than on the
+        # source kernel as LogicalNativeToPlace does: the upstream pass only
+        # sees gates in a flat kernel, and a plain @squin.kernel keeps every
+        # gate behind a stdlib invoke until AggressiveUnroll. The pass covers
+        # native R/Rz/CZ only once bloqade-circuit registers impls for them
+        # (QuEraComputing/bloqade-circuit#926); before that it covers only the
+        # squin statements that survive SquinToNative, i.e. noise channels.
+        suite = ValidationSuite(
+            [PhysicalTerminalMeasurementValidation, FlatKernelNoCloningValidation]
+        )
         suite.validate(out).raise_if_invalid()
 
     def _lower_qubits(self, out: Method) -> None:
