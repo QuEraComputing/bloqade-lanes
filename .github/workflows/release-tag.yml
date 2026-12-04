@@ -28,17 +28,6 @@ on:
         type: boolean
         default: false
 
-# Serialises releases per branch. Two labelled PRs merged seconds apart must not
-# both compute the same version -- each run recomputes from the branch tip at the
-# time it runs, which only works if they do not overlap.
-#
-# Keyed on the BASE branch: for a pull_request event github.ref is
-# refs/pull/N/merge, which would put every PR in its own group and serialise
-# nothing.
-concurrency:
-  group: release-tag-${{ github.event.pull_request.base.ref || github.ref_name }}
-  cancel-in-progress: false
-
 permissions:
   contents: read # the app token does all writing
   issues: write # the failure reporter opens an issue
@@ -61,6 +50,24 @@ jobs:
       (github.event.pull_request.merged == true &&
        contains(github.event.pull_request.labels.*.name,
                 vars.RELEASE_LABEL || 'release-patch'))
+    # Serialises releases per branch. Two labelled PRs merged seconds apart
+    # must not both compute the same version -- each run recomputes from the
+    # branch tip at the time it runs, which only works if they do not overlap.
+    #
+    # On the job, NOT the workflow: every PR closed into the branch starts a
+    # run, and GitHub keeps one pending run per group. At workflow level an
+    # unlabelled merge could evict a pending labelled release and then skip,
+    # leaving that PR unreleased with nothing to show for it. A job whose `if`
+    # is false never joins the group, so only real releases compete -- and when
+    # a burst of them evicts one, the survivor checks out a tip containing the
+    # evicted merge and releases it too.
+    #
+    # Keyed on the BASE branch: for a pull_request event github.ref is
+    # refs/pull/N/merge, which would put every PR in its own group and
+    # serialise nothing.
+    concurrency:
+      group: release-tag-${{ github.event.pull_request.base.ref || github.ref_name }}
+      cancel-in-progress: false
     env:
       TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
       DRY_RUN: ${{ inputs.dry_run || 'false' }}
@@ -181,8 +188,13 @@ jobs:
           git commit -am "chore: bump patch version to $VERSION"
           # Lightweight, matching every release tag on this repo but v0.11.6.
           git tag "v$VERSION"
-          git push origin "$TARGET_BRANCH"
-          git push origin "v$VERSION"
+          # One atomic push, not two. Separately, a tag push failing after the
+          # branch push landed would strand the bump commit untagged, and every
+          # retry would then compute the next patch and skip this version for
+          # good. Atomic, either both refs land or neither does, and a re-run
+          # recomputes this same version from the unchanged tip. GitHub still
+          # fires a push event per ref, so the tag starts release.yml as before.
+          git push --atomic origin "$TARGET_BRANCH" "v$VERSION"
           echo "::notice::released v$VERSION on $TARGET_BRANCH"
 
       # One reporter for every failure above, including the token step dying.
