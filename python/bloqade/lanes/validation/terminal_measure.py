@@ -2,27 +2,29 @@
 
 ``PhysicalTerminalMeasurementValidation`` checks that the unrolled squin kernel
 allocates no more than 80 qubits, has exactly one ``qubit.stmts.Measure``
-statement, and that the statement consumes every qubit allocated in the
-circuit.
+statement, that the statement measures every allocated qubit exactly once, and
+that no gate follows it.
 
 Run this after ``SquinToNative`` + ``AggressiveUnroll`` so that
 ``qubit.stmts.New`` and ``qubit.stmts.Measure`` are present as direct IR
 statements rather than Invokes.
 
 The ``_PhysicalTerminalMeasurementAnalysis`` Forward pass accumulates a
-``measure_count`` on the interpreter; the per-statement impl is registered in
+``measure_count`` on the interpreter; the per-statement impls are registered in
 this module under the key
 ``"lanes.validate.physical.terminal_measure"``.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 import bloqade.qubit as qubit
 from bloqade.analysis import address
 from bloqade.analysis.address.lattice import AddressQubit, AddressReg, PartialIList
+from bloqade.native.dialects import gate as native_gate
 from kirin import interp as _interp, ir
 from kirin.analysis import Forward, ForwardFrame
 from kirin.lattice import EmptyLattice
@@ -31,18 +33,23 @@ from kirin.validation import ValidationPass
 MAX_PHYSICAL_QUBITS = 80
 
 
-def _collect_qubit_ids(addr: address.Address) -> set[int]:
-    """Recursively collect all qubit IDs from an Address lattice value."""
+def _collect_qubit_ids(addr: address.Address) -> list[int]:
+    """Recursively collect all qubit IDs from an Address lattice value.
+
+    Returns a list, not a set, so a qubit listed more than once stays visible
+    to the caller.
+    """
     if isinstance(addr, AddressQubit):
-        return {addr.data}
+        return [addr.data]
     if isinstance(addr, AddressReg):
-        return set(addr.data)
+        return list(addr.data)
     if isinstance(addr, PartialIList):
-        result: set[int] = set()
-        for elem in addr.data:
-            result |= _collect_qubit_ids(elem)
-        return result
+        return [qid for elem in addr.data for qid in _collect_qubit_ids(elem)]
     raise ValueError(f"Unhandled Address type: {type(addr)}")
+
+
+def _format_ids(ids: list[int]) -> str:
+    return ", ".join(map(str, ids))
 
 
 @dataclass
@@ -72,7 +79,8 @@ class PhysicalTerminalMeasurementValidation(ValidationPass):
     """Validate Gemini physical-qubit capacity and terminal measurement.
 
     A physical (post-unroll) circuit may allocate at most 80 qubits and must
-    contain exactly one ``qubit.stmts.Measure`` consuming all of them.
+    contain exactly one ``qubit.stmts.Measure``, which measures each of them
+    exactly once. No gate may follow that measurement.
     """
 
     def name(self) -> str:
@@ -138,17 +146,59 @@ class _PhysicalMeasureValidation(_interp.MethodTable):
                 ),
             )
         else:
-            measured_ids = _collect_qubit_ids(interp.address_frame.get(stmt.qubits))
-            expected_ids = set(range(interp.total_qubits))
-            if measured_ids != expected_ids:
+            counts = Counter(_collect_qubit_ids(interp.address_frame.get(stmt.qubits)))
+            repeated = sorted(qid for qid, n in counts.items() if n > 1)
+            missing = sorted(set(range(interp.total_qubits)) - counts.keys())
+            if repeated:
                 interp.add_validation_error(
                     stmt,
                     ir.ValidationError(
                         stmt,
-                        f"Terminal measure covers {len(measured_ids)} qubit(s) but "
-                        f"{interp.total_qubits} were allocated; all qubits must be measured.",
+                        f"Terminal measure lists qubit(s) {_format_ids(repeated)} "
+                        "more than once; each allocated qubit must be measured "
+                        "exactly once.",
+                    ),
+                )
+            if missing:
+                interp.add_validation_error(
+                    stmt,
+                    ir.ValidationError(
+                        stmt,
+                        f"Terminal measure does not measure qubit(s) "
+                        f"{_format_ids(missing)} of the {interp.total_qubits} "
+                        "allocated; all qubits must be measured.",
                     ),
                 )
 
         interp.measure_count += 1
         return (interp.lattice.bottom(),)
+
+
+@native_gate.dialect.register(key="lanes.validate.physical.terminal_measure")
+class _PhysicalGateAfterMeasureValidation(_interp.MethodTable):
+    # NOTE: every statement of the native gate dialect must be listed here; a
+    # gate missing from this list falls through to `eval_fallback` and is
+    # silently accepted after the terminal measurement. The test suite checks
+    # this list against `native_gate.dialect.stmts`.
+    @_interp.impl(native_gate.stmts.CZ)
+    @_interp.impl(native_gate.stmts.R)
+    @_interp.impl(native_gate.stmts.Rz)
+    def gate_after_measure(
+        self,
+        interp: _PhysicalTerminalMeasurementAnalysis,
+        frame: ForwardFrame,
+        stmt: native_gate.stmts.CZ | native_gate.stmts.R | native_gate.stmts.Rz,
+    ):
+        # The terminal measure must consume every allocated qubit, so any gate
+        # evaluated after it acts on a measured qubit, whichever qubit it names.
+        if interp.measure_count > 0:
+            interp.add_validation_error(
+                stmt,
+                ir.ValidationError(
+                    stmt,
+                    f"Gate {stmt.name} is applied after the terminal measurement; "
+                    "no gates are allowed after the terminal measure in physical "
+                    "circuits.",
+                ),
+            )
+        return ()

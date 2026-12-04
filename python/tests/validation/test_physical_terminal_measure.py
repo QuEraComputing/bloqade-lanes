@@ -1,20 +1,31 @@
 """Tests for PhysicalTerminalMeasurementValidation."""
 
+import bloqade.qubit as qubit
 import bloqade.squin as squin
+import pytest
+from bloqade.native.dialects import gate as native_gate
 from bloqade.native.upstream.squin2native import SquinToNative
 from bloqade.rewrite.passes import AggressiveUnroll
 from kirin.dialects import ilist
+from kirin.ir.exception import ValidationErrorGroup
 
+from bloqade.lanes.transform import PhysicalPipeline
 from bloqade.lanes.validation.terminal_measure import (
     PhysicalTerminalMeasurementValidation,
+    _PhysicalTerminalMeasurementAnalysis,
 )
 
 
-def _validate(kernel):
-    """Run SquinToNative + AggressiveUnroll then validate — mirrors the pipeline."""
+def _unroll(kernel):
+    """Run SquinToNative + AggressiveUnroll — the IR the pipeline validates."""
     out = SquinToNative().emit(kernel)
     AggressiveUnroll(out.dialects, no_raise=True).fixpoint(out)
-    _, errors = PhysicalTerminalMeasurementValidation().run(out)
+    return out
+
+
+def _validate(kernel):
+    """Unroll as the pipeline does, then validate."""
+    _, errors = PhysicalTerminalMeasurementValidation().run(_unroll(kernel))
     return errors
 
 
@@ -71,3 +82,93 @@ def test_multiple_measures_raises():
         "multiple" in str(e).lower() or "more than one" in str(e).lower()
         for e in errors
     )
+
+
+def test_repeated_qubit_is_reported():
+    """A qubit listed twice is reported, even though every qubit is covered.
+
+    Comparing *sets* of qubit IDs collapses the repeat, so this used to pass
+    validation and fail later in placement with an ``AssertionError``.
+    """
+
+    @squin.kernel
+    def kernel():
+        reg = squin.qalloc(2)
+        return squin.broadcast.measure(ilist.IList([reg[0], reg[1], reg[0]]))
+
+    errors = _validate(kernel)
+    assert len(errors) == 1, errors
+    assert "more than once" in str(errors[0])
+    assert "qubit(s) 0" in str(errors[0])
+
+
+def test_repeated_and_missing_qubits_are_both_reported():
+    """``[q0, q0]`` on two qubits has the right length but the wrong qubits."""
+
+    @squin.kernel
+    def kernel():
+        reg = squin.qalloc(2)
+        return squin.broadcast.measure(ilist.IList([reg[0], reg[0]]))
+
+    messages = [str(e) for e in _validate(kernel)]
+    assert len(messages) == 2, messages
+    assert any("more than once" in m and "qubit(s) 0" in m for m in messages)
+    assert any("does not measure" in m and "qubit(s) 1" in m for m in messages)
+
+
+def test_pipeline_reports_repeated_qubit_instead_of_crashing():
+    """The validation error surfaces from the pipeline, before placement."""
+
+    @squin.kernel
+    def kernel():
+        reg = squin.qalloc(2)
+        return squin.broadcast.measure(ilist.IList([reg[0], reg[1], reg[0]]))
+
+    with pytest.raises(ValidationErrorGroup, match="more than once"):
+        PhysicalPipeline().emit(kernel, no_raise=False)
+
+
+def test_every_gate_after_measure_is_reported():
+    """Each native gate after the terminal measure gets its own error."""
+
+    @squin.kernel
+    def kernel():
+        reg = squin.qalloc(2)
+        squin.h(reg[0])
+        m = squin.broadcast.measure(reg)
+        squin.x(reg[0])
+        squin.rz(0.25, reg[1])
+        squin.cz(reg[0], reg[1])
+        return m
+
+    out = _unroll(kernel)
+
+    # Guard the premise: every native gate statement appears after the measure.
+    stmts = list(out.callable_region.walk())
+    measure_at = next(
+        i for i, s in enumerate(stmts) if isinstance(s, qubit.stmts.Measure)
+    )
+    gates_after = [s for s in stmts[measure_at:] if s.dialect is native_gate.dialect]
+    assert {type(s) for s in gates_after} == set(native_gate.dialect.stmts)
+
+    _, errors = PhysicalTerminalMeasurementValidation().run(out)
+    assert len(errors) == len(gates_after), errors
+    assert all("after the terminal measurement" in str(e) for e in errors)
+
+
+def test_every_native_gate_statement_is_checked_after_measure():
+    """A native gate missing from the impl table would pass after the measure."""
+
+    @squin.kernel
+    def kernel():
+        reg = squin.qalloc(1)
+        return squin.broadcast.measure(reg)
+
+    registry = _unroll(kernel).dialects.registry.interpreter(
+        keys=_PhysicalTerminalMeasurementAnalysis.keys
+    )
+    covered = {sig.head for sig in registry}
+    missing = {
+        stmt.__name__ for stmt in native_gate.dialect.stmts if stmt not in covered
+    }
+    assert not missing, f"native gates without a post-measurement check: {missing}"
