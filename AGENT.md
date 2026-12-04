@@ -415,13 +415,14 @@ The version lives in three files that must move together: `pyproject.toml` (the 
 Patch releases are automated:
 
 - Add the `release-patch` label to a PR into a `release-X-Y` branch before merging it. On merge, `.github/workflows/release-tag.yml` bumps the patch version in all three files, pushes the commit and a `vX.Y.Z` tag, and the tag starts `release.yml`.
+- Label the release-branch PR itself. `backport.yml` deliberately does not copy `release-patch` from a `main` PR onto its backports, so whether a backport ships is decided by whoever merges it, after seeing it apply. Backport PRs only mention the label on branches that carry `release-tag.yml`.
 - Merging without the label releases nothing; unlabelled backports ship with the next labelled one. To release what is already merged, dispatch `release-tag.yml` on the release branch (it has a `dry_run` input).
 
 Minor releases stay manual. To cut 0.14, for example:
 
 1. Branch `release-0-14` from `main`. It inherits `release-tag.yml` and the script, so patch releases work there from the start.
 2. On it, run `just set-version 0.14.0`, then commit (`chore: release 0.14.0`) and push.
-3. Push the `v0.14.0` tag by hand; that starts `release.yml`. Do this before the first labelled merge. The workflow treats the branch's own version as already released, so without the tag that merge would cut `0.14.1` and `0.14.0` would never be published. (It also refuses a branch that still reads `-dev`.)
+3. Push the `v0.14.0` tag by hand; that starts `release.yml`. Until it exists, the workflow refuses to release from the line (as it does a branch still reading `-dev`) rather than cut `0.14.1` and skip `0.14.0`, so a labelled merge before this step fails with an issue.
 4. On `main`, run `just set-version 0.15.0-dev` in a PR (`chore: start 0.15.0-dev development`).
 5. Create the `backport v0.14` label, which is what `backport.yml` matches, and point the "current release branch" line below at `release-0-14`.
 

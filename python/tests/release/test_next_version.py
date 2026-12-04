@@ -99,6 +99,9 @@ def test_tags_on_line_empty_when_line_has_no_tags():
 
 
 def test_compute_next_increments_from_pyproject_when_no_tags():
+    # The pure rule. The command line never gets here with no tags: it refuses
+    # an untagged line (test_cli_refuses_a_line_with_no_tags_yet), because
+    # 0.14.1 would silently skip an unreleased 0.14.0.
     assert nv.compute_next((0, 14, 0), []) == "0.14.1"
 
 
@@ -289,7 +292,8 @@ def test_lock_form_spells_the_two_shapes_this_repo_uses(version, spelled):
 
 
 @pytest.mark.parametrize(
-    "bad", ["0.14.0.dev0", "0.14.0-dev1", "0.14.0rc1", "0.14", "v0.14.0", ""]
+    "bad",
+    ["0.14.0.dev0", "0.14.0-dev1", "0.14.0rc1", "0.14", "v0.14.0", "", "0.14.0\n"],
 )
 def test_lock_form_refuses_anything_else(bad):
     assert nv.lock_form(bad) is None
@@ -351,7 +355,9 @@ def test_cli_write_heals_a_drifted_mirror(tmp_path):
     # pyproject.toml decides the version; the mirror is brought along.
     cargo = CARGO.replace('version = "0.13.1"', 'version = "0.13.0"')
     root = make_root(tmp_path, cargo=cargo)
-    result = run_cli(root, "--branch", "release-0-13", "--tags-from", "-", "--write")
+    result = run_cli(
+        root, "--branch", "release-0-13", "--tags-from", "-", "--write", tags="v0.13.1"
+    )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "0.13.2"
     assert "Cargo.toml read '0.13.0'" in result.stderr
@@ -375,6 +381,28 @@ def test_cli_refuses_branch_version_mismatch_with_exit_2(tmp_path):
     assert result.returncode == 2
     assert result.stdout.strip() == ""
     assert "0.12" in result.stderr
+
+
+def test_cli_refuses_a_line_with_no_tags_yet(tmp_path):
+    # A fresh release-0-14 after `just set-version 0.14.0`, before anyone has
+    # pushed v0.14.0. Computing 0.14.1 would mean 0.14.0 never ships; refuse
+    # and say what to do instead. Tags from other lines do not count.
+    text = PYPROJECT.replace('version = "0.13.1"', 'version = "0.14.0"')
+    root = make_root(tmp_path, pyproject=text)
+    before = snapshot(root)
+    result = run_cli(
+        root,
+        "--branch",
+        "release-0-14",
+        "--tags-from",
+        "-",
+        "--write",
+        tags="v0.13.0\nv0.13.1\nv0.1.0rc1\n",
+    )
+    assert result.returncode == 2
+    assert result.stdout.strip() == ""
+    assert "push v0.14.0 by hand first" in result.stderr
+    assert snapshot(root) == before
 
 
 def test_cli_refuses_non_release_branch_with_exit_2(tmp_path):
@@ -525,6 +553,29 @@ def test_cli_reads_tags_from_git_by_default(tmp_path):
     # tags at all gives 0.13.2, and matching them by a truncated pattern
     # (^v0\.1) instead of by parsing sweeps in v0.1.9 and gives 0.13.10.
     assert result.stdout.strip() == "0.13.5"
+
+
+def test_cli_reads_tags_from_the_root_not_the_working_directory(tmp_path):
+    env = {**os.environ, **GIT_ENV}
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    make_root(repo)
+    _git(repo, "init", "-q", "-b", "main", env=env)
+    _git(repo, "add", ".", env=env)
+    _git(repo, "commit", "-q", "-m", "initial", env=env)
+    _git(repo, "tag", "v0.13.6", env=env)
+    elsewhere = tmp_path / "elsewhere"  # not a git repository
+    elsewhere.mkdir()
+    result = subprocess.run(
+        [sys.executable, str(_SCRIPT), "--root", str(repo), "--branch", "release-0-13"],
+        cwd=elsewhere,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "0.13.7"
 
 
 def test_cli_reports_git_failure_outside_a_repository(tmp_path):

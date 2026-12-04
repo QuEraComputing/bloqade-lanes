@@ -60,7 +60,7 @@ def parse_version(text: str) -> tuple[int, int, int] | None:
     None means "refuse", not "error": a -dev suffix is a legitimate state for a
     branch to be in, it just is not one this tool will compute a release from.
     """
-    match = VERSION_RE.match(text.strip())
+    match = VERSION_RE.fullmatch(text.strip())
     if match is None:
         return None
     major, minor, patch = (int(part) for part in match.groups())
@@ -69,7 +69,7 @@ def parse_version(text: str) -> tuple[int, int, int] | None:
 
 def branch_minor(branch: str) -> tuple[int, int] | None:
     """Extract (major, minor) from a release branch name, else None."""
-    match = BRANCH_RE.match(branch.strip())
+    match = BRANCH_RE.fullmatch(branch.strip())
     if match is None:
         return None
     return int(match.group(1)), int(match.group(2))
@@ -212,9 +212,9 @@ def lock_form(version: str) -> str | None:
     anything else is refused rather than normalized by a half-implementation
     of PEP 440.
     """
-    if VERSION_RE.match(version):
+    if VERSION_RE.fullmatch(version):
         return version
-    match = DEV_RE.match(version)
+    match = DEV_RE.fullmatch(version)
     if match is None:
         return None
     return f"{match.group(1)}.dev0"
@@ -227,11 +227,15 @@ EXIT_ERROR = 1
 EXIT_REFUSED = 2
 
 
-def _read_tags(source: str) -> list[str]:
+def _read_tags(source: str, root: str) -> list[str]:
     if source == "-":
         return sys.stdin.read().split()
+    # In --root, not the working directory: the tags belong to the same
+    # checkout as the files, and a caller elsewhere would otherwise read some
+    # other repository's tags, or fail outside one.
     out = subprocess.run(
         ["git", "tag", "--list", f"{TAG_PREFIX}*"],
+        cwd=root,
         capture_output=True,
         text=True,
         check=True,
@@ -344,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         paths, texts, project = _load(args.root)
-        tags = _read_tags(args.tags_from)
+        tags = _read_tags(args.tags_from, args.root)
     except (OSError, ValueError, subprocess.CalledProcessError) as err:
         # CalledProcessError stringifies to the exit status alone, so git's own
         # "fatal: not a git repository" would be lost. Exit 1 makes the workflow
@@ -377,7 +381,21 @@ def main(argv: list[str] | None = None) -> int:
         )
         return EXIT_REFUSED
 
-    version = compute_next(current, tags_on_line(tags, minor))
+    patches = tags_on_line(tags, minor)
+    if not patches:
+        # A line with no tags has never been released, so the version it
+        # carries -- normally X.Y.0 from the minor cut -- has not shipped
+        # either. Computing X.Y.1 here would skip X.Y.0 on PyPI with nothing
+        # failing. The .0 release is the manual cut's job; refuse until it is
+        # done. A deleted tag does not land here: the line's earlier tags remain.
+        print(
+            f"refusing: no {TAG_PREFIX}{minor[0]}.{minor[1]}.* tag exists yet, so "
+            f"{raw} has not been released; push {TAG_PREFIX}{raw} by hand first",
+            file=sys.stderr,
+        )
+        return EXIT_REFUSED
+
+    version = compute_next(current, patches)
 
     # The mirrors do not vote on the version; a mirror that had drifted from
     # pyproject.toml is healed by the rewrite. Said on stderr so the run log

@@ -96,9 +96,16 @@ jobs:
             // step so each backport PR is a faithful proxy of the original in the
             // release notes generated on the release branch (see .github/release.yml).
             core.setOutput('orig_title', pr.data.title);
-            core.setOutput('orig_labels', JSON.stringify(labels.filter(l => !/backport/i.test(l))));
+            // Never carry the release label: it releases whatever PR it is on
+            // when that PR merges into a release branch, so copying it would
+            // cut a release nobody chose -- before anyone has seen whether the
+            // backport even applies. Whoever merges the backport decides.
+            const releaseLabel = process.env.RELEASE_LABEL;
+            core.setOutput('orig_labels', JSON.stringify(
+              labels.filter(l => !/backport/i.test(l) && l !== releaseLabel)));
         env:
           PR_NUM: ${{ steps.prnum.outputs.pr_num }}
+          RELEASE_LABEL: ${{ vars.RELEASE_LABEL || 'release-patch' }}
       - name: Cherry-pick and create PRs
         if: steps.versions.outputs.versions != ''
         uses: actions/github-script@v9
@@ -178,13 +185,27 @@ jobs:
                 const backportTitle = origTitle
                   ? `${origTitle} (backport of #${prNum})`
                   : `Backport PR #${prNum} to ${branch}`;
+                // Only advertise the release label where it works. A merged PR's
+                // run uses the workflow file in its merge commit, so what counts
+                // is this backport's own tree -- release branches cut before
+                // release-tag.yml existed lack it, and the label would silently
+                // do nothing there.
+                let canRelease = true;
+                try {
+                  execSync('git cat-file -e HEAD:.github/workflows/release-tag.yml', { stdio: 'ignore' });
+                } catch (_) {
+                  canRelease = false;
+                }
+                const releaseHint = canRelease
+                  ? `\n\nAdd the \`${releaseLabel}\` label before merging to cut a patch release from this branch. Without it this merges without releasing, and ships with whichever later backport is labelled.`
+                  : '';
                 const pr = await github.rest.pulls.create({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
                   title: backportTitle,
                   head: backportBranch,
                   base: branch,
-                  body: `Automated backport of PR #${prNum} (${commit}) to \`${branch}\`.\n\nAdd the \`${releaseLabel}\` label before merging to cut a patch release from this branch. Without it this merges without releasing, and ships with whichever later backport is labelled.`
+                  body: `Automated backport of PR #${prNum} (${commit}) to \`${branch}\`.${releaseHint}`
                 });
                 core.info(`Created backport PR #${pr.data.number} for ${branch}`);
                 // Carry the original PR's labels so the backport is categorized

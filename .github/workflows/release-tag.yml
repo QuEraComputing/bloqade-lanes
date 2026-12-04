@@ -62,9 +62,11 @@ jobs:
     # a burst of them evicts one, the survivor checks out a tip containing the
     # evicted merge and releases it too.
     #
-    # Keyed on the BASE branch: for a pull_request event github.ref is
-    # refs/pull/N/merge, which would put every PR in its own group and
-    # serialise nothing.
+    # Keyed on the base branch explicitly, the same expression TARGET_BRANCH
+    # uses, rather than on github.ref. For pull_request events that ref is the
+    # PR's own merge ref until the PR merges; leaning on its value at `closed`
+    # time would risk putting every PR in its own group, which serialises
+    # nothing.
     concurrency:
       group: release-tag-${{ github.event.pull_request.base.ref || github.ref_name }}
       cancel-in-progress: false
@@ -124,6 +126,20 @@ jobs:
           git merge-base --is-ancestor "$MERGE_SHA" HEAD \
             || { echo "::error::$MERGE_SHA is not on $TARGET_BRANCH"; exit 1; }
 
+      # A tip that already carries a release tag has nothing left to ship. That
+      # happens when an earlier run had to rebase its bump over this PR's merge
+      # (see the push below) and so released it already, or on a dispatch right
+      # after a release. Without this, either would cut an empty patch.
+      - name: Skip if this tip is already released
+        if: env.skip != 'true'
+        run: |
+          set -euo pipefail
+          released=$(git tag --points-at HEAD --list 'v*' | xargs)
+          if [ -n "$released" ]; then
+            echo "::notice::$TARGET_BRANCH is already released at its tip ($released); nothing to do"
+            echo "skip=true" >> "$GITHUB_ENV"
+          fi
+
       # Computes AND writes in one call, so the version that goes into the
       # three files is by construction the same one that gets tagged below.
       # Splitting them would leave two independent computations that a later
@@ -163,6 +179,9 @@ jobs:
         if: env.skip != 'true'
         uses: astral-sh/setup-uv@v7
         with:
+          # The uv CI runs `uv sync --locked` with (ci.yml), so the check here
+          # agrees with the gate this lockfile actually has to pass.
+          version: "0.13.5"
           enable-cache: false # one lock check; nothing worth caching
 
       - name: Check uv.lock still matches the project
@@ -186,16 +205,44 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           # Same message the hand-made bumps on release branches have used.
           git commit -am "chore: bump patch version to $VERSION"
-          # Lightweight, matching every release tag on this repo but v0.11.6.
-          git tag "v$VERSION"
+          tag="v$VERSION"
+
           # One atomic push, not two. Separately, a tag push failing after the
           # branch push landed would strand the bump commit untagged, and every
           # retry would then compute the next patch and skip this version for
-          # good. Atomic, either both refs land or neither does, and a re-run
-          # recomputes this same version from the unchanged tip. GitHub still
-          # fires a push event per ref, so the tag starts release.yml as before.
-          git push --atomic origin "$TARGET_BRANCH" "v$VERSION"
-          echo "::notice::released v$VERSION on $TARGET_BRANCH"
+          # good. Atomic, either both refs land or neither does. GitHub still
+          # fires a push event per ref, so the tag starts release.yml.
+          #
+          # Not forced, so a merge landing on the branch after checkout makes
+          # the push non-fast-forward. Rather than fail, rebase the bump onto
+          # the new tip and try again. The version stays right: the concurrency
+          # group keeps other releases out, the rebase stops on any commit that
+          # touched the version lines, and the tag check stops on a tag pushed
+          # by hand meanwhile. The release then includes the new merge, and if
+          # that merge was labelled too, its own run finds the tip released and
+          # skips rather than cutting an empty patch.
+          for attempt in 1 2 3; do
+            # Lightweight, matching every release tag on this repo but v0.11.6.
+            git tag -f "$tag" >/dev/null
+            if git push --atomic origin "$TARGET_BRANCH" "$tag"; then
+              echo "::notice::released $tag on $TARGET_BRANCH"
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] || break
+            echo "::warning::push of $tag rejected (attempt $attempt); rebasing onto the new tip of $TARGET_BRANCH"
+            # Dropped before the fetch, which would refuse to clobber it with
+            # a remote tag of the same name -- the case checked just below.
+            git tag -d "$tag" >/dev/null
+            git fetch --tags origin "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::error::$tag appeared on the remote meanwhile; not overwriting it"
+              exit 1
+            fi
+            git rebase "origin/$TARGET_BRANCH"
+            uv lock --check
+          done
+          echo "::error::could not push $tag to $TARGET_BRANCH after 3 attempts"
+          exit 1
 
       # One reporter for every failure above, including the token step dying.
       # Uses the default GITHUB_TOKEN precisely because the app token may be
