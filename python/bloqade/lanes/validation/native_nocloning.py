@@ -57,6 +57,31 @@ class _NativeNoCloningAnalysis(_FlatKernelNoCloningAnalysis):
     # appended "abstract" to the parent's keys and appends it again here.
     keys = (_NATIVE_KEY, "validate.nocloning.flatkernel")
 
+    def report_repeated_qubits(
+        self, stmt: ir.Statement, *registers: ir.SSAValue
+    ) -> None:
+        """Report ``stmt`` if its ``registers``, taken together, repeat a qubit.
+
+        One combined list, as upstream does for squin's ``ControlledGate``: a
+        qubit repeated within one register or shared between two is the same
+        violation. A register ``AddressAnalysis`` could not resolve -- a kernel
+        argument, say -- cannot be judged, and is skipped as upstream skips it.
+        """
+        # run() computes the address frame before any impl can fire. Driving
+        # the analysis some other way would silently pass every gate, so fail
+        # loudly instead (ValidationSuite reports it as a validation error).
+        assert self._address_frame is not None, "address analysis has not run"
+
+        addrs: list[int] = []
+        for register in registers:
+            reg = self._address_frame.get(register)
+            if not isinstance(reg, AddressReg):
+                return
+            addrs.extend(reg.data)
+
+        if len(addrs) != len(set(addrs)):
+            self.collect_errors(stmt, addrs)
+
 
 @native_gate.dialect.register(key=_NATIVE_KEY)
 class _NativeGateMethods(interp.MethodTable):
@@ -68,17 +93,7 @@ class _NativeGateMethods(interp.MethodTable):
         frame: ForwardFrame[EmptyLattice],
         stmt: native_gate.stmts.R | native_gate.stmts.Rz,
     ):
-        if interp_._address_frame is None:
-            return
-
-        qubit_addrs = interp_._address_frame.get(stmt.qubits)
-        if not isinstance(qubit_addrs, AddressReg):
-            return
-
-        if len(qubit_addrs.data) == len(set(qubit_addrs.data)):
-            return
-
-        interp_.collect_errors(stmt, list(qubit_addrs.data))
+        interp_.report_repeated_qubits(stmt, stmt.qubits)
 
     @interp.impl(native_gate.stmts.CZ)
     def cz(
@@ -87,24 +102,7 @@ class _NativeGateMethods(interp.MethodTable):
         frame: ForwardFrame[EmptyLattice],
         stmt: native_gate.stmts.CZ,
     ):
-        if interp_._address_frame is None:
-            return
-
-        control_addrs = interp_._address_frame.get(stmt.controls)
-        target_addrs = interp_._address_frame.get(stmt.targets)
-        if not isinstance(control_addrs, AddressReg) or not isinstance(
-            target_addrs, AddressReg
-        ):
-            return
-
-        # One list, as upstream does for squin's ControlledGate: a qubit
-        # repeated within the controls, within the targets, or shared between
-        # a control and a target are all the same violation.
-        all_addrs = list(control_addrs.data) + list(target_addrs.data)
-        if len(all_addrs) == len(set(all_addrs)):
-            return
-
-        interp_.collect_errors(stmt, all_addrs)
+        interp_.report_repeated_qubits(stmt, stmt.controls, stmt.targets)
 
 
 @dataclass

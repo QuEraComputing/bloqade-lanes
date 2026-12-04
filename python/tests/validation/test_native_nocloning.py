@@ -1,8 +1,11 @@
 """Tests for NativeNoCloningValidation and its wiring into PhysicalPipeline."""
 
+from typing import Any
+
 import pytest
 from bloqade.native.upstream.squin2native import SquinToNative
 from bloqade.rewrite.passes import AggressiveUnroll
+from bloqade.types import Qubit
 from kirin.dialects import ilist
 from kirin.ir.exception import ValidationErrorGroup
 
@@ -87,6 +90,21 @@ def test_every_violation_is_reported():
         "Gate R applies to the qubits {0} more than once.",
         "Gate RZ applies to the qubits {2} more than once.",
     ]
+
+
+def test_unresolved_registers_are_skipped():
+    """A register AddressAnalysis cannot resolve is not judged, as upstream.
+
+    Here both CZ operands are the same argument, so it is a real violation --
+    one this analysis cannot see without knowing which qubits ``qs`` holds.
+    """
+
+    @squin.kernel
+    def kernel(qs: ilist.IList[Qubit, Any]):
+        squin.broadcast.x(qs)
+        squin.broadcast.cz(qs, qs)
+
+    assert _messages(kernel) == []
 
 
 def test_upstream_squin_impls_still_apply():
