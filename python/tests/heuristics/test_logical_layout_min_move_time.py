@@ -24,12 +24,18 @@ from bloqade.lanes.rewrite.qubit_count import InsertQubitCount
 from bloqade.lanes.transform.pipeline import LogicalPipeline
 
 
-def _small_arch(buses, paths=None, aod_capacity=None):
-    """Four home/staging pairs, with explicit bus membership and path overrides."""
+def _small_arch(buses, paths=None, aod_capacity=None, y_spacing=(10.0,), sites=None):
+    """Four home/staging pairs, with explicit bus membership and path overrides.
+
+    ``sites`` relocates words (word id -> grid indices) before the spec is first
+    validated, so every bus is checked against its final geometry.
+    """
     spec = json.loads(get_arch_spec().to_json())
     spec["words"] = spec["words"][:8]
+    for word, site in (sites or {}).items():
+        spec["words"][word]["sites"] = [list(site)]
     zone = spec["zones"][0]
-    zone["grid"]["y_spacing"] = [10.0]
+    zone["grid"]["y_spacing"] = list(y_spacing)
     zone["word_buses"] = [{"src": list(src), "dst": list(dst)} for src, dst in buses]
     zone["entangling_pairs"] = zone["entangling_pairs"][:4]
     spec["paths"] = []
@@ -116,15 +122,17 @@ def test_parallel_batch_uses_longest_lane_and_prices_return_separately():
 
 
 @pytest.mark.parametrize(
-    "buses",
+    "buses, pairs",
     [
-        [([0], [5]), ([2], [7])],  # different buses
-        [([0, 7], [5, 2])],  # same bus, opposite directions
+        ([([0], [5]), ([2], [7])], ((0, 2), (1, 3))),  # different buses
+        # Same bus, opposite directions: 0->5 forward, 6->3 backward. The bus's
+        # own lanes must move one way, or its AOD tones would cross.
+        ([([0, 3], [5, 6])], ((0, 2), (3, 1))),
     ],
 )
-def test_distinct_buses_or_directions_cannot_batch(buses):
+def test_distinct_buses_or_directions_cannot_batch(buses, pairs):
     scorer = _scorer(_small_arch(buses))
-    schedule = scorer.schedule(0b1111, ((0, 2), (1, 3)))
+    schedule = scorer.schedule(0b1111, pairs)
     assert schedule is not None
     assert [len(layer) for layer in schedule.layers] == [1, 1, 1, 1]
     _assert_executable(scorer, 0b1111, schedule)
@@ -139,11 +147,11 @@ def test_aod_capacity_splits_same_bus_and_direction():
 
 
 def test_batch_can_vacate_another_movers_destination():
-    arch = _small_arch([([0, 4], [4, 7]), ([4], [3])])
-    spec = json.loads(arch.to_json())
-    spec["zones"][0]["grid"]["y_spacing"] = [10.0, 10.0]
-    spec["words"][7]["sites"] = [[0, 2]]
-    scorer = _scorer(ArchSpec(RustArchSpec.from_json_validated(json.dumps(spec))))
+    # Word 7 sits below word 4, so bus 0 shifts one column down by a row.
+    arch = _small_arch(
+        [([0, 4], [4, 7]), ([4], [3])], y_spacing=(10.0, 10.0), sites={7: (0, 2)}
+    )
+    scorer = _scorer(arch)
     # 0->4 is blocked on its own; jointly with 4->7 both are executable.
     schedule = scorer.schedule(0b1111, ((0, 1), (2, 3)))
     assert schedule is not None
