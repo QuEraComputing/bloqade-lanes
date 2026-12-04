@@ -276,6 +276,25 @@ def test_read_lock_version_raises_when_root_entry_is_missing():
         nv.read_lock_version(LOCK, "bloqade-nope")
 
 
+@pytest.mark.parametrize(
+    "version, spelled",
+    [
+        ("0.14.0", "0.14.0"),
+        # main's pyproject.toml and Cargo.toml say 0.14.0-dev; uv.lock 0.14.0.dev0.
+        ("0.14.0-dev", "0.14.0.dev0"),
+    ],
+)
+def test_lock_form_spells_the_two_shapes_this_repo_uses(version, spelled):
+    assert nv.lock_form(version) == spelled
+
+
+@pytest.mark.parametrize(
+    "bad", ["0.14.0.dev0", "0.14.0-dev1", "0.14.0rc1", "0.14", "v0.14.0", ""]
+)
+def test_lock_form_refuses_anything_else(bad):
+    assert nv.lock_form(bad) is None
+
+
 # --- The command line -------------------------------------------------------
 
 
@@ -385,6 +404,73 @@ def test_cli_write_touches_nothing_when_a_mirror_field_is_missing(tmp_path):
     assert snapshot(root) == before
 
 
+# --- --set: the manual minor-release cut ------------------------------------
+
+
+def test_set_cuts_a_release_branch_version(tmp_path):
+    # The cut onto a new release-0-14 branch, from main's dev version. Run with
+    # no tags on stdin and outside any git repository: --set reads neither.
+    dev = PYPROJECT.replace('version = "0.13.1"', 'version = "0.14.0-dev"')
+    root = make_root(tmp_path, pyproject=dev)
+    result = run_cli(root, "--set", "0.14.0")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "0.14.0"
+    files = snapshot(root)
+    assert nv.read_version(files["pyproject.toml"]) == "0.14.0"
+    assert nv.read_cargo_version(files["Cargo.toml"]) == "0.14.0"
+    assert nv.read_lock_version(files["uv.lock"], "bloqade-lanes") == "0.14.0"
+
+
+def test_set_dev_version_is_normalized_only_in_uv_lock(tmp_path):
+    # main after the cut: the hyphenated form everywhere but uv.lock.
+    root = make_root(tmp_path)
+    result = run_cli(root, "--set", "0.15.0-dev")
+    assert result.returncode == 0, result.stderr
+    files = snapshot(root)
+    assert nv.read_version(files["pyproject.toml"]) == "0.15.0-dev"
+    assert nv.read_cargo_version(files["Cargo.toml"]) == "0.15.0-dev"
+    assert nv.read_lock_version(files["uv.lock"], "bloqade-lanes") == "0.15.0.dev0"
+
+
+@pytest.mark.parametrize("bad", ["0.15.0.dev0", "0.15", "v0.15.0"])
+def test_set_refuses_other_shapes_with_exit_2(tmp_path, bad):
+    root = make_root(tmp_path)
+    before = snapshot(root)
+    result = run_cli(root, "--set", bad)
+    assert result.returncode == 2
+    assert result.stdout.strip() == ""
+    assert bad in result.stderr
+    assert snapshot(root) == before
+
+
+def test_set_errors_with_exit_1_and_touches_nothing_when_a_field_is_missing(
+    tmp_path,
+):
+    cargo = CARGO.replace("[workspace.package]", "[workspace.metadata]")
+    root = make_root(tmp_path, cargo=cargo)
+    before = snapshot(root)
+    result = run_cli(root, "--set", "0.14.0")
+    assert result.returncode == 1
+    assert "Cargo.toml" in result.stderr
+    assert snapshot(root) == before
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--set", "0.14.0", "--branch", "release-0-14"),  # both modes
+        (),  # neither
+    ],
+)
+def test_exactly_one_of_set_and_branch_is_required(tmp_path, args):
+    root = make_root(tmp_path)
+    before = snapshot(root)
+    result = run_cli(root, *args)
+    assert result.returncode == 2  # argparse's usage error
+    assert "--set" in result.stderr and "--branch" in result.stderr
+    assert snapshot(root) == before
+
+
 # A git environment that ignores whatever the developer (or the CI image) has
 # configured: no global or system config, and an identity supplied inline so
 # `git commit` works on a machine that has never had user.email set.
@@ -488,6 +574,22 @@ def test_real_uv_lock_rewrites_exactly_one_line():
     text = (_ROOT / "uv.lock").read_text(encoding="utf-8")
     changed = _changed_lines(text, nv.write_lock_version(text, name, "9.9.9"))
     assert [line.strip() for line in changed] == ['version = "9.9.9"']
+
+
+def test_set_on_the_real_files_changes_one_line_in_each(tmp_path):
+    for name in ("pyproject.toml", "Cargo.toml", "uv.lock"):
+        (tmp_path / name).write_text((_ROOT / name).read_text(encoding="utf-8"))
+    result = run_cli(tmp_path, "--set", "9.9.9-dev")
+    assert result.returncode == 0, result.stderr
+    for name, spelled in [
+        ("pyproject.toml", "9.9.9-dev"),
+        ("Cargo.toml", "9.9.9-dev"),
+        ("uv.lock", "9.9.9.dev0"),
+    ]:
+        before = (_ROOT / name).read_text(encoding="utf-8")
+        after = (tmp_path / name).read_text(encoding="utf-8")
+        changed = _changed_lines(before, after)
+        assert [line.strip() for line in changed] == [f'version = "{spelled}"'], name
 
 
 def test_real_files_read_back_what_was_written():

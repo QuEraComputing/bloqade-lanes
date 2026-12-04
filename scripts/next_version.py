@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Compute and write the next patch version for a bloqade-lanes release line.
 
-Used by .github/workflows/release-tag.yml. Kept as a script with unit tests
-rather than inline YAML because the version arithmetic is the part of the
-release pipeline that can ship a wrong version rather than failing loudly.
+``--branch release-X-Y [--write]`` is the patch release, run by
+.github/workflows/release-tag.yml. Kept as a script with unit tests rather than
+inline YAML because the version arithmetic is the part of the release pipeline
+that can ship a wrong version rather than failing loudly.
+
+``--set VERSION`` writes a version given outright, for the minor-release cut
+that stays manual (``just set-version``): e.g. ``0.14.0`` on a new
+release-0-14 branch, then ``0.15.0-dev`` on main.
 
 This repository carries its version in three files, and a release must move
 all three together:
@@ -195,6 +200,26 @@ def write_lock_version(text: str, name: str, version: str) -> str:
     return _replace(text, _locate_lock_entry(text, name), version)
 
 
+DEV_RE = re.compile(r"^(\d+\.\d+\.\d+)-dev$")
+
+
+def lock_form(version: str) -> str | None:
+    """How uv.lock spells a version this repo uses, or None for any other.
+
+    uv records the PEP 440-normalized form, so main's ``0.14.0-dev`` appears in
+    uv.lock as ``0.14.0.dev0`` while pyproject.toml and Cargo.toml keep the
+    hyphen. Only the two shapes this repo actually carries are accepted:
+    anything else is refused rather than normalized by a half-implementation
+    of PEP 440.
+    """
+    if VERSION_RE.match(version):
+        return version
+    match = DEV_RE.match(version)
+    if match is None:
+        return None
+    return f"{match.group(1)}.dev0"
+
+
 # ----------------------------------------------------------------------------
 
 EXIT_OK = 0
@@ -224,9 +249,78 @@ def _write(path: str, text: str) -> None:
         handle.write(text)
 
 
+FILES = ("pyproject.toml", "Cargo.toml", "uv.lock")
+
+
+def _load(root: str) -> tuple[dict[str, str], dict[str, str], str]:
+    """Read the three files and locate every field in them, or raise.
+
+    Located now, not just at write time, so a missing field fails before
+    anything is computed -- and on a run without --write too. Returns the
+    paths, the texts, and the project name uv.lock files the root entry under.
+    """
+    paths = {name: os.path.join(root, name) for name in FILES}
+    texts = {name: _read(path) for name, path in paths.items()}
+    project = read_project_name(texts["pyproject.toml"])
+    read_version(texts["pyproject.toml"])
+    read_cargo_version(texts["Cargo.toml"])
+    read_lock_version(texts["uv.lock"], project)
+    return paths, texts, project
+
+
+def _write_all(
+    paths: dict[str, str], texts: dict[str, str], project: str, version: str
+) -> int:
+    lock_version = lock_form(version)
+    if lock_version is None:  # callers validate first; this is the backstop
+        raise ValueError(f"cannot spell {version!r} in uv.lock")
+    # All three texts are built before any file is touched, so a failure here
+    # cannot leave the tree half-bumped.
+    updated = {
+        "pyproject.toml": write_version(texts["pyproject.toml"], version),
+        "Cargo.toml": write_cargo_version(texts["Cargo.toml"], version),
+        "uv.lock": write_lock_version(texts["uv.lock"], project, lock_version),
+    }
+    try:
+        for name, text in updated.items():
+            _write(paths[name], text)
+    except OSError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return EXIT_ERROR
+    return EXIT_OK
+
+
+def _set(root: str, version: str) -> int:
+    """--set: write a version given outright, for cutting a minor release."""
+    if lock_form(version) is None:
+        print(f"refusing: {version!r} is neither X.Y.Z nor X.Y.Z-dev", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        paths, texts, project = _load(root)
+    except (OSError, ValueError) as err:
+        print(f"error: {err}", file=sys.stderr)
+        return EXIT_ERROR
+    status = _write_all(paths, texts, project, version)
+    if status == EXIT_OK:
+        print(version)
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--branch", required=True, help="e.g. release-0-13")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--branch",
+        help="compute the next patch version for this release branch, "
+        "e.g. release-0-13",
+    )
+    mode.add_argument(
+        "--set",
+        dest="set_version",
+        metavar="VERSION",
+        help="write VERSION (X.Y.Z or X.Y.Z-dev) to all three files; "
+        "implies --write",
+    )
     parser.add_argument(
         "--root",
         default=".",
@@ -240,27 +334,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.set_version is not None:
+        return _set(args.root, args.set_version)
+
     minor = branch_minor(args.branch)
     if minor is None:
         print(f"refusing: {args.branch!r} is not a release branch", file=sys.stderr)
         return EXIT_REFUSED
 
-    paths = {
-        name: os.path.join(args.root, name)
-        for name in ("pyproject.toml", "Cargo.toml", "uv.lock")
-    }
     try:
-        pyproject = _read(paths["pyproject.toml"])
-        cargo = _read(paths["Cargo.toml"])
-        lock = _read(paths["uv.lock"])
-        raw = read_version(pyproject)
-        name = read_project_name(pyproject)
-        # Located now, not just at write time, so a missing field fails before
-        # anything is computed -- and on a run without --write too.
-        mirrors = {
-            "Cargo.toml": read_cargo_version(cargo),
-            "uv.lock": read_lock_version(lock, name),
-        }
+        paths, texts, project = _load(args.root)
         tags = _read_tags(args.tags_from)
     except (OSError, ValueError, subprocess.CalledProcessError) as err:
         # CalledProcessError stringifies to the exit status alone, so git's own
@@ -269,6 +352,12 @@ def main(argv: list[str] | None = None) -> int:
         detail = (getattr(err, "stderr", "") or "").strip()
         print(f"error: {err}" + (f": {detail}" if detail else ""), file=sys.stderr)
         return EXIT_ERROR
+
+    raw = read_version(texts["pyproject.toml"])
+    mirrors = {
+        "Cargo.toml": read_cargo_version(texts["Cargo.toml"]),
+        "uv.lock": read_lock_version(texts["uv.lock"], project),
+    }
 
     current = parse_version(raw)
     if current is None:
@@ -300,19 +389,9 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     if args.write:
-        # All three texts are built before any file is touched, so a failure
-        # here cannot leave the tree half-bumped.
-        updated = {
-            "pyproject.toml": write_version(pyproject, version),
-            "Cargo.toml": write_cargo_version(cargo, version),
-            "uv.lock": write_lock_version(lock, name, version),
-        }
-        try:
-            for path, text in updated.items():
-                _write(paths[path], text)
-        except OSError as err:
-            print(f"error: {err}", file=sys.stderr)
-            return EXIT_ERROR
+        status = _write_all(paths, texts, project, version)
+        if status != EXIT_OK:
+            return status
 
     print(version)
     return EXIT_OK

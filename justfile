@@ -73,6 +73,15 @@ doc-deploy version:
 sync:
     uv sync --dev --all-extras --index-strategy=unsafe-best-match
 
+# For the manual minor-release cut: `just set-version 0.14.0` on release-0-14,
+# then `just set-version 0.15.0-dev` on main. Patch releases are bumped by
+# .github/workflows/release-tag.yml instead. `uv lock --check` confirms uv
+# still accepts the lockfile, whose self-version was rewritten as text.
+# Set the version in pyproject.toml, Cargo.toml and uv.lock together
+set-version version:
+    python3 scripts/next_version.py --set {{ version }}
+    uv lock --check
+
 # ── Rust ────────────────────────────────────────────────────────────
 
 # Build the CLI crate in release mode
