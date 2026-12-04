@@ -6,6 +6,8 @@ import pytest
 from bloqade.native.dialects import gate as native_gate
 from bloqade.native.upstream.squin2native import SquinToNative
 from bloqade.rewrite.passes import AggressiveUnroll
+from bloqade.squin import gate as squin_gate
+from bloqade.types import Qubit
 from kirin.dialects import ilist
 from kirin.ir.exception import ValidationErrorGroup
 
@@ -156,19 +158,75 @@ def test_every_gate_after_measure_is_reported():
     assert all("after the terminal measurement" in str(e) for e in errors)
 
 
-def test_every_native_gate_statement_is_checked_after_measure():
-    """A native gate missing from the impl table would pass after the measure."""
+@squin.kernel
+def _flip(q: Qubit):
+    squin.x(q)
+
+
+@squin.kernel
+def _apply(f, q: Qubit):
+    f(q)
+
+
+@squin.kernel
+def _gate_through_kernel_argument():
+    reg = squin.qalloc(1)
+    m = squin.broadcast.measure(reg)
+    _apply(_flip, reg[0])
+    return m
+
+
+@squin.kernel
+def _gate_through_map():
+    reg = squin.qalloc(2)
+    m = squin.broadcast.measure(reg)
+    ilist.map(_flip, reg)
+    return m
+
+
+@pytest.mark.parametrize(
+    "kernel", [_gate_through_kernel_argument, _gate_through_map], ids=["arg", "map"]
+)
+def test_squin_gate_after_measure_is_reported(kernel):
+    """A squin gate that reaches the flat IR after the measure is reported.
+
+    ``SquinToNative`` only rewrites callees it reaches through static calls, so
+    a gate inside a kernel passed as a value, or mapped with ``ilist.map``,
+    stays a squin gate until ``AggressiveUnroll`` inlines it.
+    """
+    out = _unroll(kernel)
+
+    # Guard the premise: the gate survives as a squin statement after the measure.
+    stmts = list(out.callable_region.walk())
+    measure_at = next(
+        i for i, s in enumerate(stmts) if isinstance(s, qubit.stmts.Measure)
+    )
+    gates_after = [s for s in stmts[measure_at:] if s.dialect is squin_gate.dialect]
+    assert gates_after, "expected a squin gate after the measure"
+
+    _, errors = PhysicalTerminalMeasurementValidation().run(out)
+    assert len(errors) == len(gates_after), errors
+    assert all("Gate x is applied after" in str(e) for e in errors)
+
+
+@pytest.mark.parametrize(
+    "dialect", [native_gate.dialect, squin_gate.dialect], ids=["native", "squin"]
+)
+def test_every_gate_statement_is_checked_after_measure(dialect):
+    """A gate missing from the impl tables would pass after the measure."""
 
     @squin.kernel
     def kernel():
         reg = squin.qalloc(1)
         return squin.broadcast.measure(reg)
 
-    registry = _unroll(kernel).dialects.registry.interpreter(
+    group = _unroll(kernel).dialects
+    assert dialect in group, f"{dialect.name} is not in the post-unroll group"
+    registry = group.registry.interpreter(
         keys=_PhysicalTerminalMeasurementAnalysis.keys
     )
     covered = {sig.head for sig in registry}
-    missing = {
-        stmt.__name__ for stmt in native_gate.dialect.stmts if stmt not in covered
-    }
-    assert not missing, f"native gates without a post-measurement check: {missing}"
+    missing = {stmt.__name__ for stmt in dialect.stmts if stmt not in covered}
+    assert (
+        not missing
+    ), f"{dialect.name} gates without a post-measurement check: {missing}"

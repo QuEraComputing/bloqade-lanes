@@ -25,6 +25,7 @@ import bloqade.qubit as qubit
 from bloqade.analysis import address
 from bloqade.analysis.address.lattice import AddressQubit, AddressReg, PartialIList
 from bloqade.native.dialects import gate as native_gate
+from bloqade.squin import gate as squin_gate
 from kirin import interp as _interp, ir
 from kirin.analysis import Forward, ForwardFrame
 from kirin.lattice import EmptyLattice
@@ -66,6 +67,23 @@ class _PhysicalTerminalMeasurementAnalysis(Forward[EmptyLattice]):
     address_frame: ForwardFrame
     total_qubits: int
     measure_count: int = field(init=False, default=0)
+
+    def check_gate_after_measure(self, stmt: ir.Statement) -> None:
+        """Report ``stmt`` if the terminal measurement has already been seen.
+
+        The terminal measure must consume every allocated qubit, so any gate
+        evaluated after it acts on a measured qubit, whichever qubit it names.
+        """
+        if self.measure_count > 0:
+            self.add_validation_error(
+                stmt,
+                ir.ValidationError(
+                    stmt,
+                    f"Gate {stmt.name} is applied after the terminal measurement; "
+                    "no gates are allowed after the terminal measure in physical "
+                    "circuits.",
+                ),
+            )
 
     def eval_fallback(self, frame: ForwardFrame, node: ir.Statement):
         return tuple(self.lattice.bottom() for _ in node.results)
@@ -174,12 +192,14 @@ class _PhysicalMeasureValidation(_interp.MethodTable):
         return (interp.lattice.bottom(),)
 
 
+# NOTE: every statement of both gate dialects must be listed in the two tables
+# below; a gate missing from a list falls through to `eval_fallback` and is
+# silently accepted after the terminal measurement. The test suite checks each
+# list against its dialect's `stmts`.
+
+
 @native_gate.dialect.register(key="lanes.validate.physical.terminal_measure")
-class _PhysicalGateAfterMeasureValidation(_interp.MethodTable):
-    # NOTE: every statement of the native gate dialect must be listed here; a
-    # gate missing from this list falls through to `eval_fallback` and is
-    # silently accepted after the terminal measurement. The test suite checks
-    # this list against `native_gate.dialect.stmts`.
+class _PhysicalNativeGateAfterMeasureValidation(_interp.MethodTable):
     @_interp.impl(native_gate.stmts.CZ)
     @_interp.impl(native_gate.stmts.R)
     @_interp.impl(native_gate.stmts.Rz)
@@ -187,18 +207,40 @@ class _PhysicalGateAfterMeasureValidation(_interp.MethodTable):
         self,
         interp: _PhysicalTerminalMeasurementAnalysis,
         frame: ForwardFrame,
-        stmt: native_gate.stmts.CZ | native_gate.stmts.R | native_gate.stmts.Rz,
+        stmt: ir.Statement,
     ):
-        # The terminal measure must consume every allocated qubit, so any gate
-        # evaluated after it acts on a measured qubit, whichever qubit it names.
-        if interp.measure_count > 0:
-            interp.add_validation_error(
-                stmt,
-                ir.ValidationError(
-                    stmt,
-                    f"Gate {stmt.name} is applied after the terminal measurement; "
-                    "no gates are allowed after the terminal measure in physical "
-                    "circuits.",
-                ),
-            )
+        interp.check_gate_after_measure(stmt)
+        return ()
+
+
+@squin_gate.dialect.register(key="lanes.validate.physical.terminal_measure")
+class _PhysicalSquinGateAfterMeasureValidation(_interp.MethodTable):
+    # Squin gates normally become native gates in `SquinToNative`, but one in a
+    # callee that pass does not reach -- a kernel passed as a value, or mapped
+    # with `ilist.map` -- stays squin until `AggressiveUnroll` inlines it.
+    @_interp.impl(squin_gate.stmts.X)
+    @_interp.impl(squin_gate.stmts.Y)
+    @_interp.impl(squin_gate.stmts.Z)
+    @_interp.impl(squin_gate.stmts.H)
+    @_interp.impl(squin_gate.stmts.T)
+    @_interp.impl(squin_gate.stmts.S)
+    @_interp.impl(squin_gate.stmts.SqrtX)
+    @_interp.impl(squin_gate.stmts.SqrtY)
+    @_interp.impl(squin_gate.stmts.Rx)
+    @_interp.impl(squin_gate.stmts.Ry)
+    @_interp.impl(squin_gate.stmts.Rz)
+    @_interp.impl(squin_gate.stmts.U3)
+    @_interp.impl(squin_gate.stmts.PhasedXZ)
+    @_interp.impl(squin_gate.stmts.CX)
+    @_interp.impl(squin_gate.stmts.CY)
+    @_interp.impl(squin_gate.stmts.CZ)
+    @_interp.impl(squin_gate.stmts.CCZ)
+    @_interp.impl(squin_gate.stmts.Swap)
+    def gate_after_measure(
+        self,
+        interp: _PhysicalTerminalMeasurementAnalysis,
+        frame: ForwardFrame,
+        stmt: squin_gate.stmts.Gate,
+    ):
+        interp.check_gate_after_measure(stmt)
         return ()

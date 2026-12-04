@@ -110,6 +110,7 @@ requirements = [
     (arrange.dialect, 'move.address.validation'),
     (qubit.dialect, 'lanes.validate.physical.terminal_measure'),
     (native_gate.dialect, 'lanes.validate.physical.terminal_measure'),
+    (gate.dialect, 'lanes.validate.physical.terminal_measure'),
     (steane713.dialect, 'typeinfer'),
     (steane713.dialect, 'measure_id'),
 ]
