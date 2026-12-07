@@ -67,8 +67,14 @@ jobs:
     # PR's own merge ref until the PR merges; leaning on its value at `closed`
     # time would risk putting every PR in its own group, which serialises
     # nothing.
+    #
+    # A dry run gets a group of its own. It pushes nothing, so it has no race to
+    # be serialised against -- but in the shared group it could take the one
+    # pending slot from a labelled release waiting behind a running one,
+    # evicting it, and then ship nothing in its place. `inputs` is empty on
+    # pull_request events, so every labelled merge stays in the shared group.
     concurrency:
-      group: release-tag-${{ github.event.pull_request.base.ref || github.ref_name }}
+      group: release-tag-${{ github.event.pull_request.base.ref || github.ref_name }}${{ inputs.dry_run && '-dry-run' || '' }}
       cancel-in-progress: false
     env:
       TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
@@ -130,11 +136,25 @@ jobs:
       # happens when an earlier run had to rebase its bump over this PR's merge
       # (see the push below) and so released it already, or on a dispatch right
       # after a release. Without this, either would cut an empty patch.
+      #
+      # Only a final vX.Y.Z tag on this branch's own line counts -- the same
+      # tags next_version.py counts. A release candidate (v0.1.0rc1 is real
+      # here) or another line's tag on the tip has not shipped this line, and
+      # skipping on it would drop a labelled release without an error. The
+      # branch numbers go through $((10#...)) so they compare as integers,
+      # as next_version.py compares them. On a branch that is not a release
+      # line (a dispatch on main), nothing counts and next_version.py refuses.
       - name: Skip if this tip is already released
         if: env.skip != 'true'
         run: |
           set -euo pipefail
-          released=$(git tag --points-at HEAD --list 'v*' | xargs)
+          released=""
+          if [[ "$TARGET_BRANCH" =~ ^release-([0-9]+)-([0-9]+)$ ]]; then
+            major=$((10#${BASH_REMATCH[1]}))
+            minor=$((10#${BASH_REMATCH[2]}))
+            released=$(git tag --points-at HEAD \
+              | grep -E "^v${major}\.${minor}\.(0|[1-9][0-9]*)$" | xargs) || true
+          fi
           if [ -n "$released" ]; then
             echo "::notice::$TARGET_BRANCH is already released at its tip ($released); nothing to do"
             echo "skip=true" >> "$GITHUB_ENV"
