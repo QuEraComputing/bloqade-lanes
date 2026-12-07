@@ -79,6 +79,9 @@ jobs:
     env:
       TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
       DRY_RUN: ${{ inputs.dry_run || 'false' }}
+      # A deleted fork leaves head.repo null, which compares unequal and so
+      # still counts as a fork.
+      FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
     steps:
       # Defence in depth behind the `if` above: rejects a labelled PR into main,
       # or into a stray branch like release-0-13-backport-pr1194.
@@ -90,6 +93,21 @@ jobs:
             echo "::notice::$TARGET_BRANCH is not a release branch; nothing to do"
             echo "skip=true" >> "$GITHUB_ENV"
           fi
+
+      # GitHub gives a pull_request run from a fork no secrets and a read-only
+      # GITHUB_TOKEN, even after the PR has merged. The app token below could
+      # not be minted, and the reporter at the bottom could not open an issue
+      # or comment, so the only trace would be a confusing token error. Stop
+      # first, with an error that says what to do. release-fork-report.yml
+      # runs after this fails, with a write token, and opens the issue.
+      #
+      # After the release-branch check, so a labelled fork PR into main still
+      # just skips.
+      - name: Stop on a PR from a fork
+        if: env.skip != 'true' && env.FROM_FORK == 'true'
+        run: |
+          echo "::error::$TARGET_BRANCH was not released: this PR came from a fork, and GitHub gives fork runs no secrets. Dispatch release-tag.yml on $TARGET_BRANCH to release it; release-fork-report.yml opens an issue with the steps."
+          exit 1
 
       # NOT the default GITHUB_TOKEN. GitHub does not start workflow runs from
       # events it creates, so a tag pushed with it would never trigger
@@ -270,8 +288,11 @@ jobs:
       #
       # Skipped on a dry run: that is a smoke test someone is watching live, and
       # filing a bug issue for a deliberate experiment is noise.
+      #
+      # Skipped on a fork's run too: its read-only token would 403 here, and
+      # release-fork-report.yml reports that case instead.
       - name: Report failure
-        if: failure() && env.DRY_RUN != 'true'
+        if: failure() && env.DRY_RUN != 'true' && env.FROM_FORK != 'true'
         uses: actions/github-script@v9
         with:
           script: |

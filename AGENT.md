@@ -417,6 +417,7 @@ Patch releases are automated:
 - Add the `release-patch` label to a PR into a `release-X-Y` branch before merging it. On merge, `.github/workflows/release-tag.yml` bumps the patch version in all three files, pushes the commit and a `vX.Y.Z` tag, and the tag starts `release.yml`.
 - Label the release-branch PR itself. `backport.yml` deliberately does not copy `release-patch` from a `main` PR onto its backports, so whether a backport ships is decided by whoever merges it, after seeing it apply. Backport PRs only mention the label on branches that carry `release-tag.yml`.
 - Merging without the label releases nothing; unlabelled backports ship with the next labelled one. To release what is already merged, dispatch `release-tag.yml` on the release branch (it has a `dry_run` input).
+- A labelled PR from a fork cannot release, because GitHub gives fork runs no secrets. Its run stops with an error, and `release-fork-report.yml` opens an issue with the dispatch steps.
 
 Minor releases stay manual. To cut 0.14, for example:
 
