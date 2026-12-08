@@ -120,6 +120,12 @@ jobs:
         with:
           app-id: ${{ secrets.TOKEN_APP_ID }}
           private-key: ${{ secrets.TOKEN_APP_PEM }}
+          # Pushing the bump commit and the tag is all this job does. Without
+          # this the token inherits every permission of the app's installation,
+          # which for a shared org app can include administration. Repository
+          # scope needs no input: with no owner or repositories, the token
+          # covers this repository only.
+          permission-contents: write
 
       - name: Check out the release branch
         if: env.skip != 'true'

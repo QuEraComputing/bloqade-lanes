@@ -21,13 +21,16 @@ jobs:
     # installation pass by accident.
     permissions: {}
     steps:
-      # No `owner:` — same as release-tag.yml, so this tests the exact scope the
-      # release job gets: this repository only.
+      # No `owner:` and the same permission-contents as release-tag.yml, so this
+      # tests the exact token the release job gets: this repository only,
+      # contents write only. The installation-permissions step below asks the
+      # app itself, so it still reports everything the installation grants.
       - uses: actions/create-github-app-token@v3
         id: app-token
         with:
           app-id: ${{ secrets.TOKEN_APP_ID }}
           private-key: ${{ secrets.TOKEN_APP_PEM }}
+          permission-contents: write
 
       - name: Token is valid and covers this repository
         env:
@@ -139,8 +142,37 @@ jobs:
           gh api --method DELETE "/repos/$REPO/git/refs/heads/$BRANCH"
           echo "contents: write OK (temp ref cleaned up)"
 
+      # The negative check: permission-contents above must actually narrow the
+      # token. Reading this repo's Actions settings needs administration: read,
+      # which a contents-only token lacks, so GitHub must refuse it. A success
+      # means the token carries the installation's full permissions.
+      #
+      # Only GitHub's missing-permission refusal counts: a 403 with "Resource
+      # not accessible by integration", its message for an app token that lacks
+      # a permission. A 403 alone is not enough, because GitHub also answers
+      # rate limits with 403. Any other failure proves nothing either way, so it
+      # fails too.
+      - name: Token is limited to contents
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          if out=$(gh api "/repos/$REPO/actions/permissions" 2>&1); then
+            echo "::error::the token can read administration settings, so it is not limited to contents"
+            exit 1
+          fi
+          if ! grep -q "HTTP 403" <<<"$out" \
+            || ! grep -qF "Resource not accessible by integration" <<<"$out"; then
+            echo "::error::expected a missing-permission 403 for administration settings, got: $out"
+            exit 1
+          fi
+          echo "administration: refused as a missing permission, as expected"
+          echo "$out"
+
       # The one permission release-tag.yml needs is confirmed above twice over:
-      # by reading the installation grant, and by actually writing a ref. What
+      # by reading the installation grant, and by actually writing a ref; the
+      # step before this one confirms the token has nothing more. What
       # is deliberately not checked is anything to do with issues or comments --
       # those go through the default GITHUB_TOKEN, not this app.
       - name: Summary
