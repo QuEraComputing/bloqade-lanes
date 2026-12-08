@@ -144,9 +144,14 @@ jobs:
 
       # The negative check: permission-contents above must actually narrow the
       # token. Reading this repo's Actions settings needs administration: read,
-      # which a contents-only token lacks, so GitHub must refuse with a 403. A
-      # success means the token carries the installation's full permissions; any
-      # other failure proves nothing either way, so it fails too.
+      # which a contents-only token lacks, so GitHub must refuse it. A success
+      # means the token carries the installation's full permissions.
+      #
+      # Only GitHub's missing-permission refusal counts: a 403 with "Resource
+      # not accessible by integration", its message for an app token that lacks
+      # a permission. A 403 alone is not enough, because GitHub also answers
+      # rate limits with 403. Any other failure proves nothing either way, so it
+      # fails too.
       - name: Token is limited to contents
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -157,11 +162,13 @@ jobs:
             echo "::error::the token can read administration settings, so it is not limited to contents"
             exit 1
           fi
-          if ! grep -q "HTTP 403" <<<"$out"; then
-            echo "::error::expected a 403 for administration settings, got: $out"
+          if ! grep -q "HTTP 403" <<<"$out" \
+            || ! grep -qF "Resource not accessible by integration" <<<"$out"; then
+            echo "::error::expected a missing-permission 403 for administration settings, got: $out"
             exit 1
           fi
-          echo "administration: refused with 403, as expected"
+          echo "administration: refused as a missing permission, as expected"
+          echo "$out"
 
       # The one permission release-tag.yml needs is confirmed above twice over:
       # by reading the installation grant, and by actually writing a ref; the
