@@ -1,0 +1,340 @@
+name: Tag a patch release
+
+# Cuts a patch release when a PR labelled "release-patch" merges into a release
+# branch: bumps the version (pyproject.toml, Cargo.toml and uv.lock together),
+# commits, and pushes a v* tag. That tag is what hands off to release.yml for
+# the wheel build, the PyPI publish and the GitHub Release.
+#
+# Merging WITHOUT the label is the ordinary case and does nothing -- backports
+# accumulate on the release branch until one of them is labelled, and that
+# release contains all of them.
+#
+# The workflow file a pull_request run uses comes from the merge commit, so a
+# release branch only honours the label once this file (and
+# scripts/next_version.py) is on that branch. A release line cut from main
+# after this lands inherits both.
+
+on:
+  pull_request:
+    types: [closed]
+  # Manual recovery, for when a merge fails to produce a run at all. A
+  # dispatched run skips the label and base-ref checks: a human pressing the
+  # button has expressed the intent, and next_version.py refusing is the
+  # backstop for dispatching on a branch this cannot version.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Log the decision without pushing anything"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read # the app token does all writing
+  issues: write # the failure reporter opens an issue
+  # Commenting on a PR goes through the issues endpoint but is gated on
+  # pull-requests, not issues. Without this the reporter's PR comment 403s --
+  # inside an if: failure() step, so it would hide the failure it exists to
+  # report.
+  pull-requests: write
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    # The label name comes from a repository variable so renaming it is a
+    # settings change, not a code change. A variable and not a workflow `env:`
+    # because `env` is not among the contexts GitHub allows in a job-level `if:`;
+    # `vars` is. An unset variable is the empty string, which is falsy, so `||`
+    # supplies the default.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+       contains(github.event.pull_request.labels.*.name,
+                vars.RELEASE_LABEL || 'release-patch'))
+    # Serialises releases per branch. Two labelled PRs merged seconds apart
+    # must not both compute the same version -- each run recomputes from the
+    # branch tip at the time it runs, which only works if they do not overlap.
+    #
+    # On the job, NOT the workflow: every PR closed into the branch starts a
+    # run, and GitHub keeps one pending run per group. At workflow level an
+    # unlabelled merge could evict a pending labelled release and then skip,
+    # leaving that PR unreleased with nothing to show for it. A job whose `if`
+    # is false never joins the group, so only real releases compete -- and when
+    # a burst of them evicts one, the survivor checks out a tip containing the
+    # evicted merge and releases it too.
+    #
+    # Keyed on the base branch explicitly, the same expression TARGET_BRANCH
+    # uses, rather than on github.ref. For pull_request events that ref is the
+    # PR's own merge ref until the PR merges; leaning on its value at `closed`
+    # time would risk putting every PR in its own group, which serialises
+    # nothing.
+    #
+    # A dry run gets a group of its own. It pushes nothing, so it has no race to
+    # be serialised against -- but in the shared group it could take the one
+    # pending slot from a labelled release waiting behind a running one,
+    # evicting it, and then ship nothing in its place. `inputs` is empty on
+    # pull_request events, so every labelled merge stays in the shared group.
+    concurrency:
+      group: release-tag-${{ github.event.pull_request.base.ref || github.ref_name }}${{ inputs.dry_run && '-dry-run' || '' }}
+      cancel-in-progress: false
+    env:
+      TARGET_BRANCH: ${{ github.event.pull_request.base.ref || github.ref_name }}
+      DRY_RUN: ${{ inputs.dry_run || 'false' }}
+      # A deleted fork leaves head.repo null, which compares unequal and so
+      # still counts as a fork.
+      FROM_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+    steps:
+      # Defence in depth behind the `if` above: rejects a labelled PR into main,
+      # or into a stray branch like release-0-13-backport-pr1194.
+      - name: Check the target is a release branch
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$TARGET_BRANCH" | grep -qE '^release-[0-9]+-[0-9]+$'; then
+            echo "::notice::$TARGET_BRANCH is not a release branch; nothing to do"
+            echo "skip=true" >> "$GITHUB_ENV"
+          fi
+
+      # GitHub gives a pull_request run from a fork no secrets and a read-only
+      # GITHUB_TOKEN, even after the PR has merged. The app token below could
+      # not be minted, and the reporter at the bottom could not open an issue
+      # or comment, so the only trace would be a confusing token error. Stop
+      # first, with an error that says what to do. release-fork-report.yml
+      # runs after this fails, with a write token, and opens the issue.
+      #
+      # After the release-branch check, so a labelled fork PR into main still
+      # just skips.
+      - name: Stop on a PR from a fork
+        if: env.skip != 'true' && env.FROM_FORK == 'true'
+        run: |
+          echo "::error::$TARGET_BRANCH was not released: this PR came from a fork, and GitHub gives fork runs no secrets. Dispatch release-tag.yml on $TARGET_BRANCH to release it; release-fork-report.yml opens an issue with the steps."
+          exit 1
+
+      # NOT the default GITHUB_TOKEN. GitHub does not start workflow runs from
+      # events it creates, so a tag pushed with it would never trigger
+      # release.yml -- no publish, no GitHub Release, and no failed job to
+      # notice. App installation tokens are exempt. See app-token-check.yml.
+      - name: Mint an app installation token
+        if: env.skip != 'true'
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.TOKEN_APP_ID }}
+          private-key: ${{ secrets.TOKEN_APP_PEM }}
+
+      - name: Check out the release branch
+        if: env.skip != 'true'
+        uses: actions/checkout@v7
+        with:
+          # The branch tip, NOT the PR merge ref: the tip already contains this
+          # merge plus anything else that landed, and recomputing from it is
+          # what makes concurrent releases correct.
+          ref: ${{ env.TARGET_BRANCH }}
+          # Required, not defensive. At the default depth of 1 there are no
+          # tags, so "highest tagged patch on this line" evaluates to nothing
+          # and the version rule degrades to a bare pyproject.toml increment.
+          fetch-depth: 0
+          # Deliberately NOT persist-credentials: false. This job pushes with
+          # plain git and needs checkout to hold the credential.
+          token: ${{ steps.app-token.outputs.token }}
+
+      # GitHub updates the base ref before firing the closed webhook, so the tip
+      # should already contain the merge. Assert it anyway: tagging a tree that
+      # silently lacks the backport is the exact class of failure this pipeline
+      # exists to remove, and the check costs one command.
+      - name: Verify the merge is on the branch
+        if: env.skip != 'true' && github.event_name == 'pull_request'
+        env:
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$MERGE_SHA" HEAD \
+            || { echo "::error::$MERGE_SHA is not on $TARGET_BRANCH"; exit 1; }
+
+      # A tip that already carries a release tag has nothing left to ship. That
+      # happens when an earlier run had to rebase its bump over this PR's merge
+      # (see the push below) and so released it already, or on a dispatch right
+      # after a release. Without this, either would cut an empty patch.
+      #
+      # Only a final vX.Y.Z tag on this branch's own line counts -- the same
+      # tags next_version.py counts. A release candidate (v0.1.0rc1 is real
+      # here) or another line's tag on the tip has not shipped this line, and
+      # skipping on it would drop a labelled release without an error. The
+      # branch numbers go through $((10#...)) so they compare as integers,
+      # as next_version.py compares them. On a branch that is not a release
+      # line (a dispatch on main), nothing counts and next_version.py refuses.
+      - name: Skip if this tip is already released
+        if: env.skip != 'true'
+        run: |
+          set -euo pipefail
+          released=""
+          if [[ "$TARGET_BRANCH" =~ ^release-([0-9]+)-([0-9]+)$ ]]; then
+            major=$((10#${BASH_REMATCH[1]}))
+            minor=$((10#${BASH_REMATCH[2]}))
+            released=$(git tag --points-at HEAD \
+              | grep -E "^v${major}\.${minor}\.(0|[1-9][0-9]*)$" | xargs) || true
+          fi
+          if [ -n "$released" ]; then
+            echo "::notice::$TARGET_BRANCH is already released at its tip ($released); nothing to do"
+            echo "skip=true" >> "$GITHUB_ENV"
+          fi
+
+      # Computes AND writes in one call, so the version that goes into the
+      # three files is by construction the same one that gets tagged below.
+      # Splitting them would leave two independent computations that a later
+      # edit -- a retry, a reorder, an added `git fetch --tags` between the
+      # steps -- could silently desynchronise.
+      #
+      # The assignment is wrapped in `if` so it can survive a non-zero exit long
+      # enough to read the code. The runner invokes this step as `bash -e {0}`,
+      # so errexit is already on before the script body runs and `set -uo
+      # pipefail` does not clear it -- a bare `version=$(...)` would abort the
+      # shell and `status=$?` would never be reached, losing the exit-2
+      # annotation below. A command used as an `if` condition is exempt from
+      # errexit, which is what makes reading the code possible at all.
+      - name: Bump the patch version
+        if: env.skip != 'true'
+        id: version
+        run: |
+          set -uo pipefail
+          if version=$(python3 scripts/next_version.py --branch "$TARGET_BRANCH" --write); then
+            status=0
+          else
+            status=$?
+          fi
+          if [ "$status" -eq 2 ]; then
+            echo "::error::refused to compute a version for $TARGET_BRANCH"
+            exit 1
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Next version on $TARGET_BRANCH: $version"
+
+      # next_version.py rewrites uv.lock's self-version by text, not through
+      # uv. CI runs `uv sync --locked`, so a lockfile uv would reject would
+      # fail every later PR on this branch -- check it before anything is
+      # pushed rather than after.
+      - name: Install uv
+        if: env.skip != 'true'
+        uses: astral-sh/setup-uv@v7
+        with:
+          # The uv CI runs `uv sync --locked` with (ci.yml), so the check here
+          # agrees with the gate this lockfile actually has to pass.
+          version: "0.13.5"
+          enable-cache: false # one lock check; nothing worth caching
+
+      - name: Check uv.lock still matches the project
+        if: env.skip != 'true'
+        run: uv lock --check
+
+      - name: Commit and tag
+        if: env.skip != 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "::notice::dry run -- would tag v$VERSION on $TARGET_BRANCH"
+            git --no-pager diff
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Same message the hand-made bumps on release branches have used.
+          git commit -am "chore: bump patch version to $VERSION"
+          tag="v$VERSION"
+
+          # One atomic push, not two. Separately, a tag push failing after the
+          # branch push landed would strand the bump commit untagged, and every
+          # retry would then compute the next patch and skip this version for
+          # good. Atomic, either both refs land or neither does. GitHub still
+          # fires a push event per ref, so the tag starts release.yml.
+          #
+          # Not forced, so a merge landing on the branch after checkout makes
+          # the push non-fast-forward. Rather than fail, rebase the bump onto
+          # the new tip and try again. The version stays right: the concurrency
+          # group keeps other releases out, the rebase stops on any commit that
+          # touched the version lines, and the tag check stops on a tag pushed
+          # by hand meanwhile. The release then includes the new merge, and if
+          # that merge was labelled too, its own run finds the tip released and
+          # skips rather than cutting an empty patch.
+          for attempt in 1 2 3; do
+            # Lightweight, matching every release tag on this repo but v0.11.6.
+            git tag -f "$tag" >/dev/null
+            if git push --atomic origin "$TARGET_BRANCH" "$tag"; then
+              echo "::notice::released $tag on $TARGET_BRANCH"
+              exit 0
+            fi
+            [ "$attempt" -lt 3 ] || break
+            echo "::warning::push of $tag rejected (attempt $attempt); rebasing onto the new tip of $TARGET_BRANCH"
+            # Dropped before the fetch, which would refuse to clobber it with
+            # a remote tag of the same name -- the case checked just below.
+            git tag -d "$tag" >/dev/null
+            git fetch --tags origin "+refs/heads/$TARGET_BRANCH:refs/remotes/origin/$TARGET_BRANCH"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              echo "::error::$tag appeared on the remote meanwhile; not overwriting it"
+              exit 1
+            fi
+            git rebase "origin/$TARGET_BRANCH"
+            uv lock --check
+          done
+          echo "::error::could not push $tag to $TARGET_BRANCH after 3 attempts"
+          exit 1
+
+      # One reporter for every failure above, including the token step dying.
+      # Uses the default GITHUB_TOKEN precisely because the app token may be
+      # what failed.
+      #
+      # Skipped on a dry run: that is a smoke test someone is watching live, and
+      # filing a bug issue for a deliberate experiment is noise.
+      #
+      # Skipped on a fork's run too: its read-only token would 403 here, and
+      # release-fork-report.yml reports that case instead.
+      - name: Report failure
+        if: failure() && env.DRY_RUN != 'true' && env.FROM_FORK != 'true'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const branch = process.env.TARGET_BRANCH;
+            const title = `Release failed on ${branch}`;
+            const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
+            const body = `The release workflow failed for \`${branch}\`.\n\nWorkflow run: ${runUrl}`;
+
+            // Dedup by title: a branch left in a state next_version.py refuses
+            // would otherwise open a fresh issue on every labelled merge.
+            const existing = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              labels: 'category: bug',
+              per_page: 100,
+            });
+            const match = existing.data.find(i => i.title === title);
+            if (match) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: match.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+                labels: ['category: bug', 'A-Lane'],
+              });
+            }
+
+            // No PR on a workflow_dispatch run, and dispatch is the recovery
+            // path, so this is a live case rather than a corner.
+            if (context.payload.pull_request) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.payload.pull_request.number,
+                body,
+              });
+            }
