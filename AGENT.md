@@ -422,10 +422,10 @@ Minor releases stay manual. To cut 0.14, for example:
 2. On it, run `just set-version 0.14.0`, then commit (`chore: release 0.14.0`) and push.
 3. Push the `v0.14.0` tag by hand; that starts `release.yml`. Until it exists, the workflow refuses to release from the line (as it does a branch still reading `-dev`) rather than cut `0.14.1` and skip `0.14.0`, so a labelled merge before this step fails with an issue.
 4. On `main`, run `just set-version 0.15.0-dev` in a PR (`chore: start 0.15.0-dev development`).
-5. Create the `backport v0.14` label, which is what `backport.yml` matches, and point the "current release branch" line below at `release-0-14`.
+5. Create the `backport v0.14` label, which is what `backport.yml` matches, and point the backport line below at it and at `release-0-14`.
 
 ### Pull Request Labels
 
 - Tag PRs with the `category: breaking change` label when they contain breaking changes. A Conventional Commit title (`feat!:` / `fix!:` or a `BREAKING CHANGE` footer) applies this label automatically via the PR labeler workflow.
 - The PR labeler mirrors a Conventional Commit title prefix into the matching `category:` label (`feat:` → `category: feature`, `fix:` → `category: bug`, `perf:` → `performance: optimization`, `docs:` → `category: documentation`, `deps` scope → `category: dependencies`, `ci:`/`build:`/`chore:` → `devops: core`). These labels drive the release-notes sections defined in `.github/release.yml`; add them by hand when a title doesn't follow the convention.
-- Tag non-breaking PRs with the appropriate `status: backport` label for cherry-picking into the current release branch (`release-0-13`).
+- To backport a non-breaking PR to the current release branch (`release-0-14`), add the `backport v0.14` label before merging. `backport.yml` runs on the push to `main`, reads the labels then, and opens a cherry-pick PR for each `backport vX.Y` label; a label added after the merge does nothing. The older `status: backport …` labels trigger nothing.
