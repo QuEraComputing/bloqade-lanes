@@ -21,6 +21,12 @@ dependencies = [
     # dies with SIGILL on CPUs without AVX-512. Lift the cap once upstream
     # ships portable wheels (and drop the matching dependabot ignore).
     "kahip>=3.25,<3.26",
+    # Not imported by lanes itself: bloqade-circuit's pyqrack simulator (used by
+    # bloqade.lanes.utils and the tests) needs it. From 2.31.1 on, the x86_64
+    # Linux wheels link libopenblas.so.0 without bundling it, so `import pyqrack`
+    # fails with OSError unless the system has OpenBLAS installed. Lift the cap
+    # once upstream bundles it again (and drop the matching dependabot ignore).
+    "pyqrack-cpu>=2.0.0,<2.31.1",
     "rustworkx>=0.17.1",
     "scipy>=1.15.3",
     "typing-extensions>=4.12",

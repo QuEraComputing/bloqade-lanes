@@ -292,6 +292,7 @@ dependencies = [
     { name = "kahip" },
     { name = "kirin-toolchain" },
     { name = "numpy" },
+    { name = "pyqrack-cpu" },
     { name = "rustworkx" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -353,6 +354,7 @@ requires-dist = [
     { name = "kirin-toolchain", specifier = "~=0.23.0" },
     { name = "matplotlib", marker = "extra == 'visualization'", specifier = ">=3.9.4" },
     { name = "numpy", specifier = ">=2.2.6" },
+    { name = "pyqrack-cpu", specifier = ">=2.0.0,<2.31.1" },
     { name = "pyqt5", marker = "sys_platform == 'darwin' and extra == 'visualization'", specifier = ">=5.15.11" },
     { name = "pyqt5", marker = "sys_platform == 'linux' and extra == 'visualization'", specifier = ">=5.15.11" },
     { name = "rustworkx", specifier = ">=0.17.1" },
@@ -3926,14 +3928,14 @@ wheels = [
 
 [[package]]
 name = "pyqrack-cpu"
-version = "2.33.3"
+version = "2.31.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/bf/4e/107ebf63e1c69af595a142153272a8819dd2fba56b541c0bc55160a72713/pyqrack_cpu-2.33.3.tar.gz", hash = "sha256:84ac53572809fc8029ab00c706b7056a4ecab1c1e425a76e4405defd5662ace6", size = 96269, upload-time = "2026-12-08T20:30:25.204Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/01/7f/c53a1bc97fd5b4772c346d3df74f249cd98440a784cfccc42ac7360f0361/pyqrack_cpu-2.31.0.tar.gz", hash = "sha256:488755cab430bf1e4b8141b9d913a92bdd2d9c88f37fcc72ee2862fb4550a24a", size = 92783, upload-time = "2026-11-18T15:33:21.929Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7a/3d/a5650de9ef43b9c9780d6a5df4c940b1b1d4b5d82c2bc834f9906e543e8a/pyqrack_cpu-2.33.3-py3-none-macosx_15_0_arm64.whl", hash = "sha256:dd39cdfa9ec0744f49c2289449145609546a61094156a5524e0072f22b7621df", size = 2213200, upload-time = "2026-12-08T20:30:03.049Z" },
-    { url = "https://files.pythonhosted.org/packages/30/c9/ddcd9c35def45916f79f0f5b54747637e447d4488f88523117d6ee7e356e/pyqrack_cpu-2.33.3-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:f05f0d2a22bc91cc258b273378d501d0501c4700fe7ff03a077ddd73e48af91f", size = 3337879, upload-time = "2026-12-08T20:30:06.454Z" },
-    { url = "https://files.pythonhosted.org/packages/42/25/1454b45d980b17c2324e69861ede9cb884ba44e5ae8493f8ba3ae0f0fd7d/pyqrack_cpu-2.33.3-py3-none-manylinux_2_39_x86_64.whl", hash = "sha256:0dd6aedcbb166930308d470947e0dc0c95cc360ae704a8a46e22d58f93c73aee", size = 3313279, upload-time = "2026-12-08T20:30:08.877Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/fc/3d42251c02a63f57be0ec0eb563173f64b3e2867a14ae52850bc9d54d0e0/pyqrack_cpu-2.33.3-py3-none-win_amd64.whl", hash = "sha256:87c767c37b62d15c200008dd8def6bce0edafbdb3d8028c1d4a665f3b5390bd3", size = 971270, upload-time = "2026-12-08T20:30:11.222Z" },
+    { url = "https://files.pythonhosted.org/packages/06/93/28bdbcfef43f6027b6ba3cc182d81a1d582c9c963d8a0f428954dec6e825/pyqrack_cpu-2.31.0-py3-none-macosx_15_0_arm64.whl", hash = "sha256:ae0cf541ab97ee17fe7e68cc8997bf7786c19480cc0533dabb11bb84b51033ac", size = 2098720, upload-time = "2026-11-18T15:33:00.709Z" },
+    { url = "https://files.pythonhosted.org/packages/37/2a/1779a51af18af94679e017a33db5cca7b97b60454a3152232a14ad2ecb39/pyqrack_cpu-2.31.0-py3-none-manylinux_2_35_x86_64.whl", hash = "sha256:eb06a71e2b0a99de913dcebfca1f99138956c54523e6d8660c7a90fecc694c48", size = 3279827, upload-time = "2026-11-18T15:33:04.319Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/e3/f29eaa11f0d3ad99b109cc78e11d2b1613456d8a172b69847191350ec978/pyqrack_cpu-2.31.0-py3-none-manylinux_2_39_x86_64.whl", hash = "sha256:b1c3772e47ef629c9dda04eafe3b09be9b22ece448ea15d838c1378eaa857500", size = 3253713, upload-time = "2026-11-18T15:33:06.751Z" },
+    { url = "https://files.pythonhosted.org/packages/44/39/fe7647e0b855dd8c9207095d5cc78351ee9ffd4532e777a339354dbe46a4/pyqrack_cpu-2.31.0-py3-none-win_amd64.whl", hash = "sha256:332d0945c11d3372befefe6261f9eedb146ad65e28048c1e553438031fa8b816", size = 917705, upload-time = "2026-11-18T15:33:08.394Z" },
 ]
 
 [[package]]
