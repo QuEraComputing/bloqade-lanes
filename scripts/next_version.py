@@ -23,9 +23,10 @@ all three together:
   which rejects a lockfile whose self-version is stale, so leaving it behind
   would fail CI on the release branch's next PR. Rewritten to match.
 
-Standard library only, and deliberately no TOML parser: tomllib is 3.11+ while
-this project supports 3.10, and pulling in tomlkit for a few dozen lines of
-text handling is not worth a dependency. Operating on raw text also preserves
+Standard library only, and deliberately no TOML parser: tomllib is 3.11+, but
+``just set-version`` runs this with a bare ``python3``, which on macOS may be
+the system 3.9 (see below). Pulling in tomlkit for a few dozen lines of text
+handling is not worth a dependency. Operating on raw text also preserves
 each file's formatting and comments byte for byte.
 """
 
