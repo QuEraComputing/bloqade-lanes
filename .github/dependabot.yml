@@ -39,8 +39,3 @@ updates:
     ignore:
       - dependency-name: "kahip"
         versions: [">=3.26"]
-      # pyqrack-cpu >= 2.31.1 x86_64 Linux wheels link libopenblas.so.0 without
-      # bundling it, so importing them fails on hosts without OpenBLAS. Kept in
-      # step with the `pyqrack-cpu<2.31.1` cap in pyproject.toml.
-      - dependency-name: "pyqrack-cpu"
-        versions: [">=2.31.1"]
