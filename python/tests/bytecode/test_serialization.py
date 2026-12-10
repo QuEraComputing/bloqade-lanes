@@ -22,9 +22,7 @@ from bloqade.lanes.bytecode.encoding import (
 def roundtrip(value):
     serializer = JSONSerializer()
     unit = Serializer().serialize(value)
-    payload = serializer.encode(
-        SerializationModule(symbol_table={}, body=unit, version="1.0.0")
-    )
+    payload = serializer.encode(SerializationModule(body=unit, version="1.0.0"))
     module = serializer.decode(payload)
     assert module.body is not None
     return Deserializer(dialect_group=structural_no_opt).deserialize(module.body)

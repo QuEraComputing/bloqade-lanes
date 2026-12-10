@@ -24,8 +24,9 @@ all three together:
   would fail CI on the release branch's next PR. Rewritten to match.
 
 Standard library only, and deliberately no TOML parser: tomllib is 3.11+ while
-this project supports 3.10, and pulling in tomlkit for a few dozen lines of
-text handling is not worth a dependency. Operating on raw text also preserves
+the workflow runs this with a bare ``python3`` that may be older (see below),
+and pulling in tomlkit for a few dozen lines of text handling is not worth a
+dependency. Operating on raw text also preserves
 each file's formatting and comments byte for byte.
 """
 
