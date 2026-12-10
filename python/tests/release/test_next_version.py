@@ -315,15 +315,15 @@ def test_lock_form_refuses_anything_else(bad):
 
 
 def make_root(tmp_path, pyproject=PYPROJECT, cargo=CARGO, lock=LOCK):
-    (tmp_path / "pyproject.toml").write_text(pyproject)
-    (tmp_path / "Cargo.toml").write_text(cargo)
-    (tmp_path / "uv.lock").write_text(lock)
+    (tmp_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    (tmp_path / "Cargo.toml").write_text(cargo, encoding="utf-8")
+    (tmp_path / "uv.lock").write_text(lock, encoding="utf-8")
     return tmp_path
 
 
 def snapshot(root):
     return {
-        name: (root / name).read_text()
+        name: (root / name).read_text(encoding="utf-8")
         for name in ("pyproject.toml", "Cargo.toml", "uv.lock")
     }
 
@@ -373,7 +373,10 @@ def test_cli_write_heals_a_drifted_mirror(tmp_path):
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "0.13.2"
     assert "Cargo.toml read '0.13.0'" in result.stderr
-    assert nv.read_cargo_version((root / "Cargo.toml").read_text()) == "0.13.2"
+    assert (
+        nv.read_cargo_version((root / "Cargo.toml").read_text(encoding="utf-8"))
+        == "0.13.2"
+    )
 
 
 def test_cli_refuses_dev_version_with_exit_2(tmp_path):
@@ -641,7 +644,9 @@ def test_real_uv_lock_rewrites_exactly_one_line():
 
 def test_set_on_the_real_files_changes_one_line_in_each(tmp_path):
     for name in ("pyproject.toml", "Cargo.toml", "uv.lock"):
-        (tmp_path / name).write_text((_ROOT / name).read_text(encoding="utf-8"))
+        (tmp_path / name).write_text(
+            (_ROOT / name).read_text(encoding="utf-8"), encoding="utf-8"
+        )
     result = run_cli(tmp_path, "--set", "9.9.9-dev")
     assert result.returncode == 0, result.stderr
     for name, spelled in [
