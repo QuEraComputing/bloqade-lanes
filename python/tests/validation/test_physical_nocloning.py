@@ -8,15 +8,6 @@ from kirin.ir.exception import ValidationErrorGroup
 from bloqade import squin
 from bloqade.lanes.transform import PhysicalPipeline
 
-# bloqade-circuit registers no-cloning impls for native R/Rz/CZ from
-# QuEraComputing/bloqade-circuit#926 on. Before that, every gate is native by
-# the time the pass runs, so it can only see the squin noise channels.
-_native_gates_covered = pytest.mark.skipif(
-    "validate.nocloning.flatkernel" not in native_gate.dialect.interps,
-    reason="installed bloqade-circuit has no native-gate no-cloning impls "
-    "(QuEraComputing/bloqade-circuit#926)",
-)
-
 
 def _messages(kernel) -> list[str]:
     with pytest.raises(ValidationErrorGroup) as exc_info:
@@ -62,7 +53,17 @@ def test_no_cloning_and_terminal_measure_errors_are_reported_together():
     assert len(messages) >= 2
 
 
-@_native_gates_covered
+def test_native_gate_nocloning_impls_registered():
+    """The pass sees native gates only through these impls.
+
+    bloqade-circuit registers them from QuEraComputing/bloqade-circuit#926 (0.16)
+    on, and every gate is native by the time the pass runs. Without the impls,
+    the pass sees only the squin noise channels, and the two tests below fail.
+    Asserting the key directly reports that root cause instead.
+    """
+    assert "validate.nocloning.flatkernel" in native_gate.dialect.interps
+
+
 def test_single_qubit_gate_with_a_repeated_qubit_is_rejected():
     """Used to fail in placement: ``Atoms can't occupy the same location``."""
 
@@ -75,7 +76,6 @@ def test_single_qubit_gate_with_a_repeated_qubit_is_rejected():
     assert _messages(kernel) == ["Gate R applies to the qubits {0} more than once."]
 
 
-@_native_gates_covered
 def test_cz_sharing_a_qubit_is_rejected():
     """Used to fail in placement: ``invalid CZ pair``."""
 

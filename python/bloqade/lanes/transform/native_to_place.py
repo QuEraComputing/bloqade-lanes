@@ -236,10 +236,10 @@ class PhysicalNativeToPlace(NativeToPlaceBase):
         # No-cloning runs here, on the flat native IR, rather than on the
         # source kernel as LogicalNativeToPlace does: the upstream pass only
         # sees gates in a flat kernel, and a plain @squin.kernel keeps every
-        # gate behind a stdlib invoke until AggressiveUnroll. The pass covers
-        # native R/Rz/CZ only once bloqade-circuit registers impls for them
-        # (QuEraComputing/bloqade-circuit#926); before that it covers only the
-        # squin statements that survive SquinToNative, i.e. noise channels.
+        # gate behind a stdlib invoke until AggressiveUnroll. It covers native
+        # R/Rz/CZ through the impls bloqade-circuit registers for them
+        # (QuEraComputing/bloqade-circuit#926), plus the squin statements that
+        # survive SquinToNative, i.e. noise channels.
         suite = ValidationSuite(
             [PhysicalTerminalMeasurementValidation, FlatKernelNoCloningValidation]
         )

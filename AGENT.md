@@ -45,10 +45,12 @@ settings keep it honest:
   symbol reintroduced behind `if TYPE_CHECKING` (`typing.override`) would pass
   lint *and* the 3.11 test job, since it is never imported at runtime.
 
-The lockfile still forks at 3.12, but only a few packages differ (scipy and
-networkx resolve one release older on 3.11). Unlike the old 3.10 fork, no
-matrix job resolves to the lower bounds declared in `dependencies`, so CI does
-not test them.
+The lockfile still forks at 3.12: the 3.11 job resolves a few packages one
+release older (currently scipy and `deprecated`, plus the transitive networkx
+and contourpy). Unlike the old 3.10 fork, this doesn't follow the floors in
+`dependencies`. Only `deprecated` (on 3.11) and the capped `kahip`
+(everywhere) resolve to theirs, so the numpy, scipy, rustworkx,
+typing-extensions and pyqrack-cpu floors go untested.
 
 ## Common Commands
 
