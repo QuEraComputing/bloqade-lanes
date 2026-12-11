@@ -455,6 +455,18 @@ def targets_for(
     return out
 
 
+def route_targets(
+    grid: Grid,
+    home: dict[int, Site],
+    targets: dict[int, Site],
+    routes: dict[int, list[Site]] | None = None,
+    pilot: int = 0,
+    **router_kw,
+) -> list[Step]:
+    router = LayerRouter(grid, home, targets, routes=routes, **router_kw)
+    return router.run(pilot=pilot)
+
+
 def count_steps(
     grid: Grid,
     home: dict[int, Site],
@@ -464,10 +476,8 @@ def count_steps(
     pilot: int = 0,
     **router_kw,
 ) -> tuple[int, list[Step]]:
-    router = LayerRouter(
-        grid, home, targets_for(home, layer, movers), routes=routes, **router_kw
-    )
-    steps = router.run(pilot=pilot)
+    targets = targets_for(home, layer, movers)
+    steps = route_targets(grid, home, targets, routes, pilot, **router_kw)
     return len(steps), steps
 
 
@@ -503,6 +513,99 @@ def route_templates(grid: Grid, home: dict[int, Site], src: Site, dst: Site):
     return out
 
 
+def disorder(home: dict[int, Site], targets: dict[int, Site]) -> int:
+    """Crossing pairs among the movers' x-first legs: a smooth tie-breaker.
+
+    Step counts plateau: freeing a row's horizontal leg to run as one step can
+    take several mover flips, none of which saves a step alone. Counting the
+    pairs that cannot share a step (crossing or merging tones in one row, or
+    clashing row maps) gives the hill-climb a slope to follow.
+    """
+    by_row: dict[int, list[tuple[int, int]]] = {}
+    vmoves: list[tuple[int, int]] = []
+    for q, (rt, ct) in targets.items():
+        r, c = home[q]
+        if c != ct:
+            by_row.setdefault(r, []).append((c, ct))
+        if r != rt:
+            vmoves.append((r, rt))
+    bad = 0
+    for legs in by_row.values():
+        for i, (c1, d1) in enumerate(legs):
+            for c2, d2 in legs[i + 1 :]:
+                if (c1 - c2) * (d1 - d2) <= 0:
+                    bad += 1
+    for i, (a, b) in enumerate(vmoves):
+        for c, d in vmoves[i + 1 :]:
+            if (a - c) * (b - d) < 0 or (a == c) != (b == d):
+                bad += 1
+    return bad
+
+
+def directional_picks(home: dict[int, Site]):
+    """Uniform mover rules: control, target, left/right/up/down atom moves."""
+    return (
+        lambda a, b: a,
+        lambda a, b: b,
+        lambda a, b: min((a, b), key=lambda q: (home[q][1], home[q][0])),
+        lambda a, b: max((a, b), key=lambda q: (home[q][1], home[q][0])),
+        lambda a, b: min((a, b), key=lambda q: home[q]),
+        lambda a, b: max((a, b), key=lambda q: home[q]),
+    )
+
+
+# One way to serve a pair: (qubit, target, route or None) for each atom moved.
+Assignment = tuple[tuple[int, Site, "list[Site] | None"], ...]
+
+
+def both_move_options(
+    grid: Grid,
+    home: dict[int, Site],
+    a: int,
+    b: int,
+    blocked: set[Site],
+    per_row: int = 1,
+) -> list[Assignment]:
+    """Ways for both atoms of a pair to move to a common CZ pair site.
+
+    ``blocked`` holds home sites of atoms outside the layer, which never move.
+
+    - Corner: one atom moves only vertically onto the even site in its own
+      column and the other's row; the other moves only horizontally onto the
+      odd site beside it. One leg each, so the two legs can sit in different,
+      shared steps. When the two share a column, the corner is the horizontal
+      mover's own home, which it vacates.
+    - Same row: both slide horizontally to a free pair site in their row.
+    - Cross row: one free pair site in each atom's row, nearest the midpoint.
+    """
+    (ra, ca), (rb, cb) = home[a], home[b]
+    out: list[Assignment] = []
+    if ra != rb:
+        for h, v in ((a, b), (b, a)):
+            (rh, _), (_, cv) = home[h], home[v]
+            if (rh, cv) not in blocked:
+                out.append(((v, (rh, cv), None), (h, (rh, cv + 1), None)))
+    mid = (ca + cb) / 2
+    for r in sorted({ra, rb}):
+        evens = [
+            c
+            for c in range(0, grid.cols, 2)
+            if (r, c) not in blocked
+            and (r, c) not in (home[a], home[b])
+            and not (r == ra and c == cb)
+            and not (r == rb and c == ca)
+        ]
+        evens.sort(key=lambda c: (abs(c - mid), c))
+        for c in evens[:per_row]:
+            if ra == rb:
+                left, right = (a, b) if ca < cb else (b, a)
+                out.append(((left, (r, c), None), (right, (r, c + 1), None)))
+            else:
+                out.append(((a, (r, c), None), (b, (r, c + 1), None)))
+                out.append(((b, (r, c), None), (a, (r, c + 1), None)))
+    return out
+
+
 def plan_local_search(
     grid: Grid,
     home: dict[int, Site],
@@ -510,46 +613,76 @@ def plan_local_search(
     *,
     rounds: int = 4,
     templates: bool = True,
-    pilot: int = 0,
-):
-    """Hill-climb over (which atom moves, its route) per pair.
+    both: bool = False,
+) -> tuple[dict[int, Site], dict[int, list[Site]]]:
+    """Hill-climb over how each pair is served, scored by the greedy router.
 
-    Scored by the greedy router (``pilot`` is applied to the final plan only).
-    Returns ``(movers, routes)``.
+    Per pair: which atom moves and its route, or (``both``) both atoms moving
+    to a common pair site. Returns ``(targets, routes)``.
     """
-    options: list[list[tuple[int, list[Site] | None]]] = []
+    participants = {q for p in layer for q in p}
+    blocked = {s for q, s in home.items() if q not in participants}
+    DIRECTIONAL_PICKS = directional_picks(home)
+    options: list[list[Assignment]] = []
     for a, b in layer:
-        opts: list[tuple[int, list[Site] | None]] = []
+        opts: list[Assignment] = []
         for m, stay in ((a, b), (b, a)):
             r, c = home[stay]
-            tmpl = route_templates(grid, home, home[m], (r, c ^ 1))
-            for t in tmpl if templates else [None]:
-                opts.append((m, t))
+            t = (r, c ^ 1)
+            for tm in route_templates(grid, home, home[m], t) if templates else [None]:
+                opts.append(((m, t, tm),))
+        if both:
+            opts += both_move_options(grid, home, a, b, blocked)
         options.append(opts)
+    gates = {frozenset(p) for p in layer}
 
     def build(choice: Sequence[int]):
-        movers = [options[i][k][0] for i, k in enumerate(choice)]
-        routes = {
-            options[i][k][0]: options[i][k][1]
-            for i, k in enumerate(choice)
-            if options[i][k][1] is not None
-        }
-        return movers, routes
+        targets: dict[int, Site] = {}
+        routes: dict[int, list[Site]] = {}
+        for i, k in enumerate(choice):
+            for q, t, route in options[i][k]:
+                targets[q] = t
+                if route is not None:
+                    routes[q] = route
+        return targets, routes
+
+    def valid(targets: dict[int, Site]) -> bool:
+        final = {s: q for q, s in home.items() if q not in targets}
+        for q, t in targets.items():
+            if t in final:
+                return False  # two movers, or a mover onto a parked atom
+            final[t] = q
+        for s, q in final.items():
+            o = final.get((s[0], s[1] ^ 1))
+            if o is not None and frozenset((q, o)) not in gates:
+                return False  # stray CZ pair
+        return True
 
     def score(choice: Sequence[int]):
-        movers, routes = build(choice)
+        targets, routes = build(choice)
+        if not valid(targets):
+            return (10**9, 0, 0)
         try:
-            n, steps = count_steps(grid, home, layer, movers, routes)
+            steps = route_targets(grid, home, targets, routes)
         except RoutingError:
-            return (10**9, 0)
-        return (n, sum(len(s.moves) for s in steps))
+            return (10**9, 0, 0)
+        return (len(steps), disorder(home, targets), sum(len(s.moves) for s in steps))
 
-    # Start from the better of "controls move" / "targets move" (smart routes).
-    first_b = [
-        next(k for k, (m, t) in enumerate(opts) if m == b and t is None)
-        for opts, (_, b) in zip(options, layer)
+    # Start from the best uniform rule (smart routes): controls move, targets
+    # move, or every pair moving the same way. A uniform direction keeps
+    # interleaved pairs in order and identical rows identical, which single
+    # flips cannot reach from a mixed start: each flip alone costs a step.
+    def first(m: int, opts: list[Assignment]) -> int:
+        return next(
+            k
+            for k, o in enumerate(opts)
+            if len(o) == 1 and o[0][0] == m and o[0][2] is None
+        )
+
+    starts = [
+        [first(pick(a, b), opts) for opts, (a, b) in zip(options, layer)]
+        for pick in DIRECTIONAL_PICKS
     ]
-    starts = [[0] * len(layer), first_b]
     best = min(starts, key=score)
     best_score = score(best)
     for _ in range(rounds):
@@ -570,8 +703,8 @@ def plan_local_search(
 
 def movers_local_search(grid, home, layer, *, rounds: int = 3, **router_kw):
     """Hill-climb over which atom of each pair moves (smart routes only)."""
-    movers, _ = plan_local_search(grid, home, layer, rounds=rounds, templates=False)
-    return movers
+    targets, _ = plan_local_search(grid, home, layer, rounds=rounds, templates=False)
+    return [a if a in targets else b for a, b in layer]
 
 
 # --- independent checker -----------------------------------------------------

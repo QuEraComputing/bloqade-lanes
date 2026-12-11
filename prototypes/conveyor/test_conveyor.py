@@ -9,10 +9,12 @@ from conveyor import (
     LayerRouter,
     Step,
     check_layer,
-    count_steps,
     plan_local_search,
+    route_targets,
     step_violation,
 )
+from exact import min_steps, paired
+from lower_bound import layer_lower_bound
 
 G = Grid(rows=3, cols=8)
 
@@ -66,9 +68,12 @@ def test_router_solves_and_checks_random_layers():
         qs = list(home)
         rng.shuffle(qs)
         layer = [(qs[i], qs[i + 1]) for i in range(0, rng.randrange(2, 20, 2), 2)]
-        movers, routes = plan_local_search(grid, home, layer, rounds=1)
-        _, steps = count_steps(grid, home, layer, movers, routes, pilot=2)
-        check_layer(grid, home, layer, steps)
+        for both in (False, True):
+            targets, routes = plan_local_search(grid, home, layer, rounds=1, both=both)
+            steps = route_targets(grid, home, targets, routes, pilot=2)
+            check_layer(grid, home, layer, steps)
+            bound = layer_lower_bound(home, layer, allow_both=both, grid=grid)
+            assert len(steps) >= bound
 
 
 def test_check_layer_catches_wrong_plan():
@@ -92,3 +97,32 @@ def test_benchmark_layers_route():
             grid, home, {a: (home[b][0], home[b][1] ^ 1) for a, b in layer}
         )
         check_layer(grid, home, layer, router.run())
+
+
+def test_bounds_never_exceed_exhaustive_optimum():
+    """Both bounds against breadth-first search on tiny grids."""
+    import random
+    from itertools import product
+
+    rng = random.Random(11)
+    grid = Grid(rows=3, cols=6)
+    sites = [(r, c) for r in range(3) for c in (0, 2, 4)]
+    tight = 0
+    for _ in range(40):
+        home = dict(enumerate(rng.sample(sites, rng.randint(4, 7))))
+        qs = list(home)
+        rng.shuffle(qs)
+        layer = [(qs[0], qs[1]), (qs[2], qs[3])][: rng.choice([1, 2])]
+        goal = paired(layer)
+        one = min(
+            o
+            for sel in product(*layer)
+            if (o := min_steps(grid, home, list(sel), goal)) is not None
+        )
+        anyone = min_steps(grid, home, [q for p in layer for q in p], goal)
+        assert anyone is not None and anyone <= one
+        lb1 = layer_lower_bound(home, layer, grid=grid)
+        assert lb1 <= one
+        assert layer_lower_bound(home, layer, allow_both=True, grid=grid) <= anyone
+        tight += lb1 == one
+    assert tight >= 30  # the one-mover bound is usually exact here

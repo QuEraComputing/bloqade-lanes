@@ -1,0 +1,398 @@
+{
+ "adder_4": {
+  "pipeline": {
+   "one": 16,
+   "both": 16,
+   "both_pairs": 0,
+   "lb1": 16,
+   "lbb": 14
+  },
+  "rows": {
+   "one": 14,
+   "both": 14,
+   "both_pairs": 0,
+   "lb1": 14,
+   "lbb": 14
+  },
+  "stack": {
+   "one": 14,
+   "both": 14,
+   "both_pairs": 0,
+   "lb1": 14,
+   "lbb": 14
+  },
+  "anneal_est": {
+   "one": 14,
+   "both": 14,
+   "both_pairs": 0,
+   "lb1": 14,
+   "lbb": 14
+  },
+  "anneal_merge": {
+   "one": 14,
+   "both": 14,
+   "both_pairs": 0,
+   "lb1": 14,
+   "lbb": 14
+  },
+  "anneal_router": {
+   "one": 14,
+   "both": 14,
+   "both_pairs": 0,
+   "lb1": 14,
+   "lbb": 14
+  }
+ },
+ "adder_64": {
+  "pipeline": {
+   "one": 1278,
+   "both": 1278,
+   "both_pairs": 4,
+   "lb1": 1120,
+   "lbb": 1118
+  },
+  "rows": {
+   "one": 858,
+   "both": 858,
+   "both_pairs": 0,
+   "lb1": 790,
+   "lbb": 788
+  },
+  "stack": {
+   "one": 858,
+   "both": 858,
+   "both_pairs": 0,
+   "lb1": 788,
+   "lbb": 786
+  },
+  "anneal_est": {
+   "one": 814,
+   "both": 814,
+   "both_pairs": 0,
+   "lb1": 766,
+   "lbb": 764
+  },
+  "anneal_merge": {
+   "one": 776,
+   "both": 776,
+   "both_pairs": 0,
+   "lb1": 744,
+   "lbb": 742
+  },
+  "anneal_router": {
+   "one": 798,
+   "both": 798,
+   "both_pairs": 0,
+   "lb1": 756,
+   "lbb": 752
+  }
+ },
+ "bv_70": {
+  "pipeline": {
+   "one": 128,
+   "both": 128,
+   "both_pairs": 0,
+   "lb1": 128,
+   "lbb": 128
+  },
+  "rows": {
+   "one": 114,
+   "both": 114,
+   "both_pairs": 0,
+   "lb1": 114,
+   "lbb": 114
+  },
+  "stack": {
+   "one": 114,
+   "both": 114,
+   "both_pairs": 0,
+   "lb1": 114,
+   "lbb": 114
+  },
+  "anneal_est": {
+   "one": 114,
+   "both": 114,
+   "both_pairs": 0,
+   "lb1": 114,
+   "lbb": 114
+  },
+  "anneal_merge": {
+   "one": 114,
+   "both": 114,
+   "both_pairs": 0,
+   "lb1": 114,
+   "lbb": 114
+  },
+  "anneal_router": {
+   "one": 114,
+   "both": 114,
+   "both_pairs": 0,
+   "lb1": 114,
+   "lbb": 114
+  }
+ },
+ "ghz_4": {
+  "pipeline": {
+   "one": 4,
+   "both": 4,
+   "both_pairs": 0,
+   "lb1": 4,
+   "lbb": 4
+  },
+  "rows": {
+   "one": 4,
+   "both": 4,
+   "both_pairs": 0,
+   "lb1": 4,
+   "lbb": 4
+  },
+  "stack": {
+   "one": 4,
+   "both": 4,
+   "both_pairs": 0,
+   "lb1": 4,
+   "lbb": 4
+  },
+  "anneal_est": {
+   "one": 4,
+   "both": 4,
+   "both_pairs": 0,
+   "lb1": 4,
+   "lbb": 4
+  },
+  "anneal_merge": {
+   "one": 4,
+   "both": 4,
+   "both_pairs": 0,
+   "lb1": 4,
+   "lbb": 4
+  },
+  "anneal_router": {
+   "one": 4,
+   "both": 4,
+   "both_pairs": 0,
+   "lb1": 4,
+   "lbb": 4
+  }
+ },
+ "ghz_6": {
+  "pipeline": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "rows": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "stack": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_est": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_merge": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_router": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  }
+ },
+ "qpe_9": {
+  "pipeline": {
+   "one": 84,
+   "both": 84,
+   "both_pairs": 0,
+   "lb1": 84,
+   "lbb": 84
+  },
+  "rows": {
+   "one": 84,
+   "both": 84,
+   "both_pairs": 0,
+   "lb1": 84,
+   "lbb": 84
+  },
+  "stack": {
+   "one": 84,
+   "both": 84,
+   "both_pairs": 0,
+   "lb1": 84,
+   "lbb": 84
+  },
+  "anneal_est": {
+   "one": 84,
+   "both": 84,
+   "both_pairs": 0,
+   "lb1": 84,
+   "lbb": 84
+  },
+  "anneal_merge": {
+   "one": 84,
+   "both": 84,
+   "both_pairs": 0,
+   "lb1": 84,
+   "lbb": 84
+  },
+  "anneal_router": {
+   "one": 84,
+   "both": 84,
+   "both_pairs": 0,
+   "lb1": 84,
+   "lbb": 84
+  }
+ },
+ "steane_logical_5": {
+  "pipeline": {
+   "one": 8,
+   "both": 8,
+   "both_pairs": 0,
+   "lb1": 8,
+   "lbb": 6
+  },
+  "rows": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "stack": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_est": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_merge": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_router": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  }
+ },
+ "steane_physical_35": {
+  "pipeline": {
+   "one": 40,
+   "both": 40,
+   "both_pairs": 0,
+   "lb1": 18,
+   "lbb": 18
+  },
+  "rows": {
+   "one": 28,
+   "both": 28,
+   "both_pairs": 0,
+   "lb1": 18,
+   "lbb": 18
+  },
+  "stack": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_est": {
+   "one": 30,
+   "both": 30,
+   "both_pairs": 1,
+   "lb1": 18,
+   "lbb": 18
+  },
+  "anneal_merge": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  },
+  "anneal_router": {
+   "one": 6,
+   "both": 6,
+   "both_pairs": 0,
+   "lb1": 6,
+   "lbb": 6
+  }
+ },
+ "trotter_rand_35": {
+  "pipeline": {
+   "one": 474,
+   "both": 464,
+   "both_pairs": 19,
+   "lb1": 296,
+   "lbb": 296
+  },
+  "rows": {
+   "one": 376,
+   "both": 376,
+   "both_pairs": 0,
+   "lb1": 272,
+   "lbb": 268
+  },
+  "stack": {
+   "one": 376,
+   "both": 376,
+   "both_pairs": 4,
+   "lb1": 280,
+   "lbb": 280
+  },
+  "anneal_est": {
+   "one": 262,
+   "both": 256,
+   "both_pairs": 5,
+   "lb1": 244,
+   "lbb": 240
+  },
+  "anneal_merge": {
+   "one": 232,
+   "both": 228,
+   "both_pairs": 2,
+   "lb1": 216,
+   "lbb": 216
+  },
+  "anneal_router": {
+   "one": 230,
+   "both": 226,
+   "both_pairs": 2,
+   "lb1": 216,
+   "lbb": 216
+  }
+ }
+}
