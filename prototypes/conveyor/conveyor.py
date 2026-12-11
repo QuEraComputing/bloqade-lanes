@@ -21,7 +21,8 @@ Legality of a step, with ``S`` the atoms it moves:
 4. *Drop-off*: every site in ``R x f(C)`` is empty or vacated by ``S``. This
    both prevents landing on an atom and keeps the step reversible: under
    palindrome moves the return replays the step backwards, and its pickup
-   crossings are exactly these sites.
+   crossings are exactly these sites. With ``Grid.strict_dropoff`` off (for
+   plans without returns), only the sites atoms land on must be free.
 5. Optional: one tone parity per step (at both ends, so the return is legal
    too), and an AOD tone capacity.
 
@@ -47,6 +48,10 @@ class Grid:
     """Only one tone parity per step, at the source and at the destination."""
     max_tones: int | None = None
     """AOD capacity: most tones per axis in one step (None = unlimited)."""
+    strict_dropoff: bool = True
+    """No still atom at any drop-off crossing, landing or not. Palindrome needs
+    this (the return picks up there); without returns only the sites atoms
+    actually land on must be free."""
 
     def in_bounds(self, site: Site) -> bool:
         return 0 <= site[0] < self.rows and 0 <= site[1] < self.cols
@@ -128,7 +133,8 @@ def step_violation(
             if q is not None and q not in movers:
                 return f"stowaway q{q} at pickup {_site(axis, line, t0)}"
             q = occ.get(_site(axis, line, t1))
-            if q is not None and q not in movers:
+            lands = occ.get(_site(axis, line, t0)) is not None
+            if q is not None and q not in movers and (grid.strict_dropoff or lands):
                 return f"q{q} at drop-off {_site(axis, line, t1)}"
     return None
 
@@ -303,7 +309,8 @@ class LayerRouter:
                         else:
                             return None
                     q = occ.get(_site(axis, line, t1))
-                    if q is not None and q not in S:
+                    lands = occ.get(_site(axis, line, t0)) is not None
+                    if q is not None and q not in S and (grid.strict_dropoff or lands):
                         if q in ready:
                             add.add(q)  # must vacate; consistency rechecked
                         else:

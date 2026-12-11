@@ -41,5 +41,105 @@
    "events": 940,
    "time_us": 512194.54405350063
   }
+ },
+ "strategies": {
+  "pipeline_default": {
+   "adder_4": {
+    "events": 16,
+    "time_us": 8149.143400811621
+   },
+   "adder_64": {
+    "events": 1472,
+    "time_us": 832144.982936406
+   },
+   "bv_70": {
+    "events": 176,
+    "time_us": 102350.71304627247
+   },
+   "ghz_4": {
+    "events": 4,
+    "time_us": 1931.9717809695574
+   },
+   "ghz_6": {
+    "events": 6,
+    "time_us": 2921.077613590331
+   },
+   "qpe_9": {
+    "events": 134,
+    "time_us": 66218.193225476
+   },
+   "steane_logical_5": {
+    "events": 12,
+    "time_us": 6158.231753797269
+   },
+   "steane_physical_35": {
+    "events": 96,
+    "time_us": 54063.12848092045
+   },
+   "trotter_rand_35": {
+    "events": 940,
+    "time_us": 512194.54405350063
+   }
+  },
+  "rust_loose_goal": {
+   "adder_4": {
+    "events": 14,
+    "time_us": 7086.615111507225
+   },
+   "bv_70": {
+    "events": 81,
+    "time_us": 45582.69797765227
+   },
+   "ghz_4": {
+    "events": 3,
+    "time_us": 1544.9179112687411
+   },
+   "ghz_6": {
+    "events": 7,
+    "time_us": 3991.5513174757716
+   },
+   "qpe_9": {
+    "events": 46,
+    "time_us": 24938.621205887655
+   },
+   "steane_logical_5": {
+    "events": 6,
+    "time_us": 3236.9605384654287
+   },
+   "steane_physical_35": {
+    "events": 85,
+    "time_us": 49201.88825736986
+   }
+  },
+  "rust_receding_horizon": {
+   "adder_4": {
+    "events": 12,
+    "time_us": 6988.003768095685
+   },
+   "bv_70": {
+    "events": 78,
+    "time_us": 44411.58058088577
+   },
+   "ghz_4": {
+    "events": 3,
+    "time_us": 1437.4188646591706
+   },
+   "ghz_6": {
+    "events": 7,
+    "time_us": 4020.8047678768894
+   },
+   "qpe_9": {
+    "events": 47,
+    "time_us": 27518.492822892345
+   },
+   "steane_logical_5": {
+    "events": 8,
+    "time_us": 4310.445475559778
+   },
+   "steane_physical_35": {
+    "events": 69,
+    "time_us": 42327.52869798931
+   }
+  }
  }
 }

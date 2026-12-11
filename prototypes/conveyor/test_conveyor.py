@@ -126,3 +126,43 @@ def test_bounds_never_exceed_exhaustive_optimum():
         assert layer_lower_bound(home, layer, allow_both=True, grid=grid) <= anyone
         tight += lb1 == one
     assert tight >= 30  # the one-mover bound is usually exact here
+
+
+def test_no_return_sequences_check_out():
+    """Random multi-layer circuits, each mode, replayed independently."""
+    import random
+
+    from no_return import check_sequence, run_sequence, sequence_lower_bound
+
+    rng = random.Random(5)
+    for strict in (True, False):
+        grid = Grid(rows=4, cols=12, strict_dropoff=strict)
+        for _ in range(6):
+            sites = [(r, c) for r in range(4) for c in range(0, 12, 2)]
+            init = dict(enumerate(rng.sample(sites, 14)))
+            layers = []
+            for _ in range(8):
+                qs = list(init)
+                rng.shuffle(qs)
+                k = rng.randrange(1, 6)
+                layers.append([(qs[2 * i], qs[2 * i + 1]) for i in range(k)])
+                if rng.random() < 0.3:  # repeat a layer: pairs may stay put
+                    layers.append(list(layers[-1]))
+            for lazy, look, both in ((False, 0.0, False), (True, 0.5, True)):
+                plan = run_sequence(
+                    grid, init, layers, lazy=lazy, lookahead=look, both=both
+                )
+                check_sequence(grid, init, layers, plan)
+                assert sum(len(p) for p in plan) >= sequence_lower_bound(layers)
+
+
+def test_check_sequence_catches_leftover_pair():
+    from no_return import check_sequence
+
+    grid = Grid(rows=2, cols=4)
+    # Atoms 2 and 3 start on one pair site and are not a gate of the layer:
+    # a plan that only joins 0 and 1 leaves an accidental CZ.
+    init = {0: (0, 0), 1: (0, 2), 2: (1, 0), 3: (1, 1)}
+    join = [Step("H", ((1, (0, 2), (0, 1)),))]
+    with pytest.raises(AssertionError, match="stray"):
+        check_sequence(grid, init, [[(0, 1)]], [join])

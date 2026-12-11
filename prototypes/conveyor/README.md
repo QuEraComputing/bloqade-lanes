@@ -2,7 +2,9 @@
 
 A pure-Python router for a grid in which any horizontal or vertical shift can
 run in one AOD step, used to estimate what such an architecture would buy over
-the current physical Gemini spec on the routing benchmark kernels.
+the current physical Gemini spec on the routing benchmark kernels. Two
+schemes: palindrome (atoms return home after every CZ layer) and
+[no fixed home](#no-fixed-home-no-return).
 
 ## Model
 
@@ -160,6 +162,79 @@ about 6% of instances. On optimized layouts most pairs share a row whose pair
 sites are full, and few pairs cross rows, which is where the corner meeting
 pays.
 
+## No fixed home (no-return)
+
+Atoms don't go back after a CZ layer: each layer starts from the configuration
+the previous one left, and only the moves into the layer's CZ configuration
+are paid (`no_return.py`). The rules:
+
+- **Accidental CZs.** Every pair of the layer ends on one CZ pair site, and no
+  other pair site holds two atoms, the same rule as the repo's
+  `EntanglingConstraintGoal`. A pair left from an earlier layer must be broken
+  up unless it is a gate again. That can force atoms outside the layer to move
+  ("evictions").
+- **Drop-off rule.** Palindrome needed the strict drop-off rule only so the
+  return trip stays legal. Without returns, only the sites atoms land on must be
+  free. Both rules are reported (`Grid.strict_dropoff`).
+
+The planner:
+
+- **Pairs:** a hill-climb per layer. A pair that is already together stays.
+  Otherwise one atom joins the other where it is, or (`both`) the two meet on a
+  corner or a free pair site.
+- **Evictions:** placed greedily, home first, else the nearest site with an
+  empty pair site.
+- **Score:** the router, plus `lookahead` times the closed-form estimate of the
+  next layer from the configuration the plan leaves.
+- **Lazy return:** the starting layout stays as a home that atoms need not
+  return to. A plan may also have a pair meet at a home slot (the palindrome
+  meeting) and send displaced idle atoms home, and those returns share steps
+  with the layer's other moves.
+
+Pure no-return lets the configuration drift into disorder. trotter_rand_35
+spread over four rows and both column parities, and its steps serialized
+(193 steps). Lazy return keeps the layout's structure and took it to 137.
+
+Best setting per case (`python3 run_no_return.py`), strict drop-off rule,
+against Gemini's no-return strategies (`rust_receding_horizon`,
+`rust_loose_goal`) and the palindrome results above:
+
+| case | conveyor no-return | relaxed drop-off | no-return bound | conveyor palindrome | Gemini receding horizon | Gemini loose goal | Gemini palindrome |
+|---|---|---|---|---|---|---|---|
+| adder_4 | 6 | 6 | 6 | 14 | 12 | 14 | 16 |
+| adder_64 | 584 | 542 | 255 | 776 | fails | fails | 1472 |
+| bv_70 | 40 | 40 | 36 | 114 | 78 | 81 | 176 |
+| ghz_4 | 2 | 2 | 2 | 4 | 3 | 3 | 4 |
+| ghz_6 | 3 | 3 | 3 | 6 | 7 | 7 | 6 |
+| qpe_9 | 26 | 26 | 26 | 84 | 47 | 46 | 134 |
+| steane_logical_5 | 3 | 3 | 3 | 6 | 8 | 6 | 12 |
+| steane_physical_35 | 4 | 4 | 3 | 6 | 69 | 85 | 96 |
+| trotter_rand_35 | 123 | 127 | 36 | 226 | fails | fails | 940 |
+| **total** | **791** | **753** | 370 | **1236** | | | **2856** |
+
+Both Gemini no-return strategies fail to compile adder_64 and trotter_rand_35:
+an idle atom is left on a pair site whose other half is occupied. On the
+seven cases they compile, they need 224 (receding horizon) and 242 (loose
+goal) moves. The conveyor needs 84 steps there, 0.57x and 0.55x their
+transport time at 889 us a step. Over all nine cases, no-return conveyor time
+is 703 ms: 0.64x the conveyor palindrome (1099 ms) and 0.44x Gemini's
+palindrome (1586 ms). Against Gemini's no-return strategies only ghz_4 is
+slower (1.8 ms against 1.4 ms).
+
+- **Without returns the step count drops most where layers share atoms.**
+  qpe_9 goes from 84 (palindrome) to 26 and bv_70 from 114 to 40: one atom
+  meets a series of partners and never goes home. Five cases sit on the bound.
+- **Lazy return matters on the big circuits**, and both-move options matter
+  more than under palindrome (trotter_rand_35 137 -> 124, adder_64 613 -> 589).
+  Drifted configurations leave free corners and pair sites to meet on.
+- **The relaxed drop-off rule is worth about 7% on adder_64** and nothing
+  elsewhere. trotter_rand_35 even comes out 4 steps worse under it: the
+  greedy planner lands on a different path.
+- **The bound is weak.** It counts only layers that must move something: those
+  with a new pair, or an old pair that must be broken up. A trajectory-level
+  bound would have to range over every earlier choice, so the gap on adder_64
+  and trotter_rand_35 is unmeasured.
+
 ## Earlier results (shipped layout)
 
 With the pipeline's own layout, the first version of the router reached 2060
@@ -178,6 +253,7 @@ cd prototypes/conveyor
 python3 make_layouts.py --seeds 4                     # layouts.json (~30 min)
 python3 compare_layouts.py                            # tables above
 python3 run.py --layout anneal_merge --pilot 4 --both # one layout, details
+python3 run_no_return.py                              # no-return (~10 min)
 ```
 
 ## Files
@@ -185,10 +261,14 @@ python3 run.py --layout anneal_merge --pilot 4 --both # one layout, details
 - `conveyor.py`: model, step legality, router, planners and checker.
 - `layout.py`: layout heuristics and the closed-form step estimate.
 - `lower_bound.py`: the lower bounds.
+- `no_return.py`: no-return planner (evictions, lazy return, lookahead),
+  sequence checker and its bound.
 - `exact.py`: breadth-first optimum for tiny layers, to validate bounds.
-- `run.py`, `compare_layouts.py`, `make_layouts.py`: drivers.
-- `layers.json`, `layouts.json`, `baseline_time.json`, `compare_layouts.json`:
-  inputs and cached results.
+- `run.py`, `compare_layouts.py`, `make_layouts.py`, `run_no_return.py`:
+  drivers.
+- `layers.json`, `layouts.json`, `baseline_time.json` (now with the no-return
+  Gemini strategies), `compare_layouts.json`, `no_return.json`: inputs and
+  cached results.
 - `extract_layers.py`, `baseline_time.py`: need the repo environment;
   everything else is plain `python3`, stdlib only.
 - `test_conveyor.py`: `uv run python -m pytest prototypes/conveyor --rootdir prototypes/conveyor`.
