@@ -1,0 +1,45 @@
+{
+ "conveyor_step_us": {
+  "H": 888.9808449110722,
+  "V": 451.42167734942814
+ },
+ "gemini_lane_us_max": 816.3263151547561,
+ "cases": {
+  "adder_4": {
+   "events": 16,
+   "time_us": 8149.143400811621
+  },
+  "adder_64": {
+   "events": 1472,
+   "time_us": 832144.982936406
+  },
+  "bv_70": {
+   "events": 176,
+   "time_us": 102350.71304627247
+  },
+  "ghz_4": {
+   "events": 4,
+   "time_us": 1931.9717809695574
+  },
+  "ghz_6": {
+   "events": 6,
+   "time_us": 2921.077613590331
+  },
+  "qpe_9": {
+   "events": 134,
+   "time_us": 66218.193225476
+  },
+  "steane_logical_5": {
+   "events": 12,
+   "time_us": 6158.231753797269
+  },
+  "steane_physical_35": {
+   "events": 96,
+   "time_us": 54063.12848092045
+  },
+  "trotter_rand_35": {
+   "events": 940,
+   "time_us": 512194.54405350063
+  }
+ }
+}
