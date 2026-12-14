@@ -1234,12 +1234,13 @@ class EntanglingOptions:
 class MoverSelection:
     """How NoHome's CZ phase chooses, for each pair, which qubit moves.
 
-    ``RULE`` applies a fixed per-pair rule. ``RANKED`` (the default) plans every
-    candidate with Push and Rotate, routes the one with the shortest plan and
-    the rule's, and keeps whichever takes fewer layers, so it is never worse
-    than ``RULE``; when the rule's candidate does not route, the ranked
-    candidates are routed in order until one does. ``ROUTE_ALL`` routes every
-    candidate and keeps the one with the fewest move layers.
+    ``RULE`` applies a fixed per-pair rule. ``RANKED`` (the default) routes the
+    rule's choice and the assignment with the shortest Push and Rotate plan.
+    If neither routes, it tries the remaining ranked assignments until one
+    succeeds. It also tries a distinct assignment that favours sharing buses
+    in the same direction, subject to the routing cap. ``ROUTE_ALL`` routes
+    the full sample. Both comparisons keep the successful route with the
+    fewest move layers, preferring the earlier choice on ties.
     """
 
     RULE: MoverSelection

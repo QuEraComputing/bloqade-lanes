@@ -771,9 +771,35 @@ fn big_cz_cases() -> Vec<Case> {
             ));
         }
     }
-    // `Ranked`'s own paths, which the stages above never reach: the rule's
-    // candidate routes but Push and Rotate ranks another first, so the
-    // ranked pick is routed too. It wins on fewer layers here...
+    // Eight pairs exceed the default sample. Moving the second qubit of
+    // every other pair lets all eight use one word shot, then one forward
+    // site shot (1 -> 3 and 5 -> 7). No word bus connects these sites directly.
+    let mut alternating = Vec::new();
+    for word in [0, 4, 8, 12] {
+        for site in [1, 3, 7, 5] {
+            alternating.push((alternating.len() as u32, loc(word, site)));
+        }
+    }
+    let pairs: Vec<_> = (0..16).step_by(2).map(|q| (q, q + 1)).collect();
+    cases.push(
+        case(
+            "cz/nohome/ranked/shared_bus_outside_sample",
+            stage(
+                Arch::GeminiPhysical,
+                Placement::NoHome,
+                Strategy::CascadeIds,
+                &alternating,
+                &pairs,
+            )
+            .knobs(Knobs {
+                backwards_search: true,
+                ..Knobs::default()
+            }),
+        )
+        .expect(solved_in(2)),
+    );
+    // The rule's candidate routes but Push and Rotate ranks another first.
+    // The ranked pick is routed too and wins on fewer layers here...
     cases.push(case(
         "cz/nohome/ranked/logical_ranked_pick_wins",
         stage(
