@@ -64,6 +64,8 @@ class EncodingOptions:
     idle_at_end: bool = True
     location_amo: bool = False
     """Add the redundant "at most one atom per location" constraints."""
+    first_cz_by: int | None = None
+    """With lookahead: the latest step the current layer's CZ may happen at."""
     amo_encoding: int = EncType.seqcounter
     capacity_encoding: int = EncType.seqcounter
 
@@ -83,6 +85,8 @@ class Shot:
 class Plan:
     shots: tuple[Shot, ...]
     states: tuple[dict[int, int], ...]
+    milestones: tuple[int, ...] = ()
+    """With lookahead: the step at which the current layer's CZ happens."""
     """``states[t][q]`` = location index of atom ``q`` at time ``t``, as decoded."""
 
     def lane_addresses(self, lanes: Sequence[object]) -> list[list[LaneAddress]]:
@@ -124,6 +128,7 @@ class Encoding:
         self.U: dict[tuple[int, int], int] = {}
         self.I: dict[int, int] = {}
         self.Y: dict[tuple[int, int, int], int] = {}
+        self.Z: dict[int, int] = {}
         self._build()
 
     # ── bookkeeping ──────────────────────────────────────────────
@@ -206,35 +211,58 @@ class Encoding:
                 return None
         return dom
 
-    def _pair_goal(self, dom: list[dict[int, list[int]]]) -> None:
-        """Each pair fills one slot (either order); no two spectators share one."""
-        inst, model, T = self.instance, self.instance.model, self.horizon
-        for p, (a, b) in enumerate(inst.pairs):
+    def _layer_goal(
+        self,
+        pairs: tuple[tuple[int, int], ...],
+        t: int,
+        dom: list[dict[int, list[int]]],
+        tag: str,
+        guard: int | None = None,
+    ) -> None:
+        """At step ``t``: each pair fills one slot (either order) and no two
+        spectators of this layer share one. With ``guard``, only when it holds."""
+        inst, model = self.instance, self.instance.model
+        off = [] if guard is None else [-guard]
+        for p, (a, b) in enumerate(pairs):
             options: list[int] = []
             for k, (u, v) in enumerate(model.slots):
                 for o, (x, y) in enumerate(((u, v), (v, u))):
-                    ax, by = self.A.get((a, x, T)), self.A.get((b, y, T))
+                    ax, by = self.A.get((a, x, t)), self.A.get((b, y, t))
                     if ax is None or by is None:
                         continue
-                    yv = self._var("Y", (p, k, o))
+                    yv = self._var("Y", (tag, p, k, o, t))
                     self.Y[p, k, o] = yv
                     self._add("pair_goal", [-yv, ax])
                     self._add("pair_goal", [-yv, by])
                     options.append(yv)
-            self._add("pair_goal", options)  # empty -> unsatisfiable, as it should be
-        spectators = inst.spectators
-        if not spectators:
-            return
+            # Empty options: unsatisfiable (or, guarded, this step is ruled out).
+            self._add("pair_goal", [*off, *options])
         so: dict[int, int] = {}
-        for q in spectators:
-            for v in dom[T][q]:
+        for q in inst.spectators_of(pairs):
+            for v in dom[t][q]:
                 if v in model.partner_of:
                     if v not in so:
-                        so[v] = self._var("SO", (v,))
-                    self._add("spectator", [-self.A[q, v, T], so[v]])
+                        so[v] = self._var("SO", (tag, v, t))
+                    self._add("spectator", [-self.A[q, v, t], so[v]])
         for u, v in model.slots:
             if u in so and v in so:
-                self._add("spectator", [-so[u], -so[v]])
+                self._add("spectator", [*off, -so[u], -so[v]])
+
+    def _lookahead(self, dom: list[dict[int, list[int]]]) -> None:
+        """The current layer's CZ at some step ``tau`` (``Z[tau]``), the next at ``T``."""
+        inst, T = self.instance, self.horizon
+        self._layer_goal(inst.next_pairs, T, dom, "next")
+        first = inst.pairs_lower_bound(inst.pairs) or 0
+        last = (
+            T if self.options.first_cz_by is None else min(T, self.options.first_cz_by)
+        )
+        choices: list[int] = []
+        for tau in range(first, last + 1):
+            z = self._var("Z", (tau,))
+            self.Z[tau] = z
+            self._layer_goal(inst.pairs, tau, dom, "now", guard=z)
+            choices.append(z)
+        self._add("cz_time", choices)
 
     def _build(self) -> None:
         inst, T = self.instance, self.horizon
@@ -273,8 +301,10 @@ class Encoding:
                     lits = [self.A[q, v, t] for q in qubits if (q, v, t) in self.A]
                     self._atmost("location_amo", lits, 1, self.options.amo_encoding)
 
-        if inst.pairs:
-            self._pair_goal(dom)
+        if inst.next_pairs:
+            self._lookahead(dom)
+        elif inst.pairs:
+            self._layer_goal(inst.pairs, T, dom, "now")
 
         for s in range(T):
             self._build_shot(s, cand[s], dom)
@@ -465,4 +495,7 @@ class Encoding:
             trows = tuple(sorted({j for _, j in moving}))
             lanes = tuple(group.cell_lane[i, j] for i in tcols for j in trows)
             shots.append(Shot(k, tcols, trows, lanes, len(moving)))
-        return Plan(tuple(shots), tuple(states))
+        milestones = (
+            (min(tau for tau, z in self.Z.items() if z in true),) if self.Z else ()
+        )
+        return Plan(tuple(shots), tuple(states), milestones)

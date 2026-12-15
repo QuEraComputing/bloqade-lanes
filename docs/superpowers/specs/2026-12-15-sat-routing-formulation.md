@@ -231,6 +231,36 @@ BFS oracle (successors decided by `validate_moves`, goal checked with
 across 7 architectures. Those included spectators, blocked sites, a 2×1 cap
 and stages where no slot is reachable.
 
+### 2.7 Lookahead: the next CZ layer in the same formula
+
+Optimising one CZ layer at a time can leave the atoms in a placement that
+makes the next layer expensive. The fix is the receding horizon:
+`RecedingHorizonCzPlacement` does this heuristically, and the same idea has
+an exact version here. `RoutingInstance(pairs=now, next_pairs=nxt)` asks for
+both layers in one formula:
+
+| # | Family | Clauses |
+|---|---|---|
+| 17 | `cz_time` | `∨_τ Z[τ]` over `τ` from the current layer's distance bound to `T` (or to `first_cz_by`) |
+| 18 | `pair_goal`, `spectator` at `τ` | clauses 15 and 16 for the current layer at step `τ`, each with `¬Z[τ]` added (in force only when `Z[τ]` holds) |
+| 19 | `pair_goal`, `spectator` at `T` | clauses 15 and 16 for the next layer |
+
+The current layer's CZ happens at a step the solver chooses. The next layer
+must hold at the end, and `T` counts shots over both layers, so minimising
+`T` lets layer 1 run longer when that makes layer 2 cheaper.
+
+* `EncodingOptions(first_cz_by=t)` caps the CZ step. With `t` set to layer
+  1's own optimum, the result is *lexicographic*: layer 1 stays optimal, and
+  among its optimal end states the solver takes the one best for layer 2.
+* Plans report the CZ step in `Plan.milestones`. `replay` checks the current
+  layer at that step and the next at the end.
+* The BFS oracle treats the CZ as a free event that can fire at any state
+  where the current layer is placed. The optimum agreed with it on all 120
+  random two-layer instances checked.
+
+In use, this is a receding horizon: solve layers `k` and `k+1` jointly, commit
+the first `Z[τ]` shots, then solve `k+1` and `k+2` from the committed state.
+
 ---
 
 ## 3. Encoding size
@@ -822,6 +852,53 @@ original window are blocked sites; otherwise every atom may move.
   stage. To recover them, windows need freedom at a boundary, such as a free
   pair goal at the CZ moment or unfrozen atoms of a few chosen pairs over a
   longer span.
+
+### 5.10 Greedy layers versus lookahead
+
+`lookahead_bench.py` runs two consecutive CZ layers on atoms that start on
+home sites (five seeds per row), and reports total shots over both layers:
+
+* **SAT greedy:** layer 1 optimal, then layer 2 optimal from wherever the
+  solver ended layer 1.
+* **SAT lex:** layer 1 kept optimal (`first_cz_by` = its optimum), layer 2 as
+  cheap as possible.
+* **SAT joint:** fewest shots over both layers.
+* **NoHome:** placement layer by layer.
+* **receding:** `RecedingHorizonCzPlacement` given the next layer as lookahead.
+
+| arch | atoms | pairs per layer | layer-1 optimum | SAT greedy | SAT lex | SAT joint | NoHome | receding |
+|---|---:|---:|---|---|---|---|---|---|
+| `2x2_s4` | 6 | 2 | 2, 4, 5, 4, 4 | 7, 8, 8, 6, 8 | 5, 7, 7, 6, 7 | 5, 7, 7, 6, 7 | 7, 11, 11, 13, 13 | 7, 7, 9, 8, 10 |
+| `2x2_s4` | 6 | 3 | 3, 5, 5, 5, 5 | 8, 11, 10, 5, 8 | 8, 8, 10, 5, 8 | 7, 8, 9, 5, 8 | 11, 17, 17, 14, 14 | 11, 13, 13, 5, 13 |
+| `4x2_s4` | 6 | 2 | 3, 3, 4, 5, 5 | 6, 7, 8, 8, 9 | 6, 6, 6, 7, 7 | 6, 6, 6, 7, 7 | 9, 11, 11, 13, 13 | 8, 8, 7, 10, 8 |
+| `4x2_s4` | 8 | 3 | 6, 4, 4, 4, 5 | 9, 9, 11, 9, 10 | 7, 9, 8, 7, 7 | 7, –, 8, 7, 7 | 15, 19, 14, 13, 14 | 9, 16, 13, 12, 10 |
+| Gemini physical | 6 | 2 | 3, 5, 5, 5, 5 | 6, 9, 7, 8, 10 | 5, 7, 7, 7, 8 | 5, 7, 7, 7, – | 8, 13, 11, 11, 12 | 6, 9, 7, 10, 13 |
+| Gemini physical | 8 | 3 | 6, 7, 5, 6, 5 | 12, 12, 12, 12, 9 | –, –, –, –, 8 | – | 14, 21, 15, 17, 13 | 14, 15, 16, 16, 9 |
+
+On the 23 instances where all three SAT totals are known:
+
+* **Greedy layer-by-layer optimisation does cost shots, even when each layer
+  is solved exactly.** It is above the joint optimum on 18 of 23, by 1–3
+  shots.
+* **Almost all of that loss is tie-breaking among equally good layer-1
+  plans.** Lexicographic (layer 1 kept optimal) recovers it on 21 of 23. A
+  longer layer 1 paid off on only 2, by one shot each. Often several end
+  states are equally short for layer 1, and the greedy solve has no reason to
+  prefer the one that serves layer 2.
+* **Lookahead is what the heuristics most need.** NoHome layer by layer is 2–9
+  shots above the joint optimum (mean 5.6). `RecedingHorizonCzPlacement` with
+  the next layer cuts that to 0–5 (mean 2.5): it more than halves the gap,
+  but leaves about two and a half shots per two layers.
+* **The joint formula is harder to solve.** Its horizon spans both layers. On
+  Gemini it solves two pairs per layer, not three within 180 s. The
+  lexicographic variant is a little cheaper, since `first_cz_by` cuts the CZ
+  choices.
+
+For a receding-horizon SAT solver this suggests using the lexicographic form:
+solve each layer to its optimum, then choose among its optimal end states
+with the next layer as the tie-breaker. It captures nearly all of the
+lookahead gain, never makes the current layer worse, and is the cheaper of
+the two two-layer solves.
 
 ---
 

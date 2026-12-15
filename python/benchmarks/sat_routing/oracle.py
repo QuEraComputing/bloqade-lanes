@@ -112,16 +112,34 @@ def bfs_optimum(
     def is_goal(config: tuple[int, ...]) -> bool:
         return instance.goal_reached(dict(zip(qubits, config)))
 
+    # With lookahead the state also records whether the current layer's CZ has
+    # happened. Firing it is free and allowed wherever that layer is placed.
+    lookahead = bool(instance.next_pairs)
+
+    def lift(config: tuple[int, ...], done: bool) -> list[tuple[tuple[int, ...], bool]]:
+        out = [(config, done)]
+        if (
+            lookahead
+            and not done
+            and instance.layer_reached(instance.pairs, dict(zip(qubits, config)))
+        ):
+            out.append((config, True))
+        return out
+
+    def finished(node: tuple[tuple[int, ...], bool]) -> bool:
+        config, done = node
+        return (done or not lookahead) and is_goal(config)
+
     start = tuple(instance.initial[q] for q in qubits)
-    if is_goal(start):
+    layer = lift(start, False)
+    if any(finished(node) for node in layer):
         return OracleResult(0, 0, 1, 0.0, True)
-    seen = {start}
-    layer = [start]
+    seen = set(layer)
     expanded = 0
     children_total = 0
     for depth in range(1, max_depth + 1):
-        nxt: list[tuple[int, ...]] = []
-        for config in layer:
+        nxt: list[tuple[tuple[int, ...], bool]] = []
+        for config, done in layer:
             expanded += 1
             occupied = set(config)
             state = AtomStateData.from_qubit_locations(
@@ -136,22 +154,26 @@ def bfs_optimum(
                 except MoveValidationError:
                     continue  # the validator's verdict: not executable here
                 after = state.apply_validated(token).qubit_to_locations
-                child = tuple(model.index_of(after[q]) for q in qubits)
-                children.add(child)
+                children.add(tuple(model.index_of(after[q]) for q in qubits))
             children_total += len(children)
             for child in children:
-                if child in seen:
-                    continue
-                if is_goal(child):
-                    return OracleResult(
-                        depth, expanded, len(seen) + 1, children_total / expanded, True
-                    )
-                seen.add(child)
-                nxt.append(child)
-                if len(seen) >= max_states:
-                    return OracleResult(
-                        None, expanded, len(seen), children_total / expanded, False
-                    )
+                for node in lift(child, done):
+                    if node in seen:
+                        continue
+                    if finished(node):
+                        return OracleResult(
+                            depth,
+                            expanded,
+                            len(seen) + 1,
+                            children_total / expanded,
+                            True,
+                        )
+                    seen.add(node)
+                    nxt.append(node)
+                    if len(seen) >= max_states:
+                        return OracleResult(
+                            None, expanded, len(seen), children_total / expanded, False
+                        )
         if not nxt:
             return OracleResult(
                 None, expanded, len(seen), children_total / expanded, True

@@ -352,6 +352,10 @@ class RoutingInstance:
     target: Mapping[int, int]
     blocked: frozenset[int] = frozenset()
     pairs: tuple[tuple[int, int], ...] = ()
+    next_pairs: tuple[tuple[int, int], ...] = ()
+    """The following CZ layer, for lookahead. When set, ``pairs`` is placed at
+    an intermediate step the solver chooses (its CZ moment) and ``next_pairs``
+    must hold at the end; the objective is the total over both layers."""
 
     def __post_init__(self) -> None:
         if len(set(self.initial.values())) != len(self.initial):
@@ -373,6 +377,15 @@ class RoutingInstance:
             raise ValueError("a paired atom also has a fixed target")
         if self.pairs and not self.model.slots:
             raise ValueError("the architecture has no entangling slots")
+        later = [q for pair in self.next_pairs for q in pair]
+        if len(set(later)) != len(later):
+            raise ValueError("an atom is in two next pairs, or paired with itself")
+        if not set(later) <= set(self.initial):
+            raise ValueError("a next pair names an atom with no initial location")
+        if set(later) & set(self.target):
+            raise ValueError("a next-paired atom also has a fixed target")
+        if self.next_pairs and not self.pairs:
+            raise ValueError("next_pairs needs a current layer in pairs")
 
     @classmethod
     def from_addresses(
@@ -400,28 +413,44 @@ class RoutingInstance:
         return frozenset(q for pair in self.pairs for q in pair)
 
     @property
-    def spectators(self) -> tuple[int, ...]:
-        """Atoms in no pair and with no target (only meaningful with pairs)."""
-        return tuple(
-            q for q in self.qubits if q not in self.paired and q not in self.target
-        )
+    def final_pairs(self) -> tuple[tuple[int, int], ...]:
+        """The layer that must hold at the end: ``next_pairs`` if set."""
+        return self.next_pairs if self.next_pairs else self.pairs
 
-    def goal_reached(self, final: Mapping[int, int]) -> bool:
-        """Whether ``final`` (atom -> location) meets every target and pair."""
-        if any(final.get(q) != v for q, v in self.target.items()):
-            return False
+    def spectators_of(self, pairs: tuple[tuple[int, int], ...]) -> tuple[int, ...]:
+        """Atoms in none of ``pairs`` and with no fixed target."""
+        paired = {q for pair in pairs for q in pair}
+        return tuple(q for q in self.qubits if q not in paired and q not in self.target)
+
+    @property
+    def spectators(self) -> tuple[int, ...]:
+        """Spectators of the final layer (only meaningful with pairs)."""
+        return self.spectators_of(self.final_pairs)
+
+    def layer_reached(
+        self, pairs: tuple[tuple[int, int], ...], state: Mapping[int, int]
+    ) -> bool:
+        """Every pair of ``pairs`` fills a slot and no two spectators share one."""
         partner = self.model.partner_of
-        for a, b in self.pairs:
-            if partner.get(final[a]) != final[b]:
+        for a, b in pairs:
+            if partner.get(state[a]) != state[b]:
                 return False
-        if self.pairs:
-            spectator_locs = {final[q] for q in self.spectators}
+        if pairs:
+            spectator_locs = {state[q] for q in self.spectators_of(pairs)}
             for loc in spectator_locs:
                 if partner.get(loc) in spectator_locs:
                     return False
         return True
 
-    def pair_finals(self, horizon: int) -> dict[int, set[int]] | None:
+    def goal_reached(self, final: Mapping[int, int]) -> bool:
+        """Whether ``final`` (atom -> location) meets every target and the final layer."""
+        if any(final.get(q) != v for q, v in self.target.items()):
+            return False
+        return self.layer_reached(self.final_pairs, final)
+
+    def pair_finals(
+        self, horizon: int, pairs: tuple[tuple[int, int], ...] | None = None
+    ) -> dict[int, set[int]] | None:
         """Final locations each paired atom can take within ``horizon`` shots.
 
         Atom ``a`` of pair ``(a, b)`` may end at ``u`` only if some slot
@@ -429,7 +458,7 @@ class RoutingInstance:
         ``None`` if some pair has no such slot.
         """
         out: dict[int, set[int]] = {}
-        for a, b in self.pairs:
+        for a, b in self.final_pairs if pairs is None else pairs:
             da = self.model.distances(self.initial[a], self.blocked)
             db = self.model.distances(self.initial[b], self.blocked)
             fa: set[int] = set()
@@ -451,7 +480,8 @@ class RoutingInstance:
         """Largest per-atom (or per-pair) distance bound; ``None`` if unreachable.
 
         A fixed target contributes ``dist(initial, target)``; a pair contributes
-        the best slot's ``max(dist(a, u), dist(b, v))`` over both orders.
+        the best slot's ``max(dist(a, u), dist(b, v))`` over both orders. With
+        lookahead, both layers count (each must be reached from the start).
         """
         best = 0
         for q, goal in self.target.items():
@@ -459,7 +489,17 @@ class RoutingInstance:
             if d is None:
                 return None
             best = max(best, d)
-        for a, b in self.pairs:
+        for layer in (self.pairs, self.next_pairs):
+            layer_best = self.pairs_lower_bound(layer)
+            if layer_best is None:
+                return None
+            best = max(best, layer_best)
+        return best
+
+    def pairs_lower_bound(self, pairs: tuple[tuple[int, int], ...]) -> int | None:
+        """Distance bound for placing ``pairs`` from the start; ``None`` if impossible."""
+        best = 0
+        for a, b in pairs:
             da = self.model.distances(self.initial[a], self.blocked)
             db = self.model.distances(self.initial[b], self.blocked)
             pair_best: int | None = None

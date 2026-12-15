@@ -25,14 +25,18 @@ class PlanError(AssertionError):
 
 
 def replay(
-    instance: RoutingInstance, layers: Sequence[Sequence[LaneAddress]]
+    instance: RoutingInstance,
+    layers: Sequence[Sequence[LaneAddress]],
+    milestones: Sequence[int] = (),
 ) -> list[dict[int, int]]:
     """Execute ``layers`` from the instance's initial state.
 
     Returns the state after every shot (``states[0]`` is the initial state)
     as ``qubit -> location index`` maps, phantoms excluded. Raises
     :class:`PlanError` on the first violation, and if the final state does
-    not meet the targets.
+    not meet the targets. With lookahead (``instance.next_pairs``),
+    ``milestones`` gives the step of the current layer's CZ, which is checked
+    there.
     """
     model = instance.model
     arch = model.arch
@@ -96,7 +100,12 @@ def replay(
                 f"atom {q} ends at {model.locations[final[q]]}, "
                 f"not its target {model.locations[goal]}"
             )
-    for a, b in instance.pairs:
+    if instance.next_pairs:
+        if len(milestones) != 1 or not 0 <= milestones[0] < len(states):
+            raise PlanError("a lookahead plan needs the step of the current CZ")
+        if not instance.layer_reached(instance.pairs, states[milestones[0]]):
+            raise PlanError(f"the current layer is not placed at step {milestones[0]}")
+    for a, b in instance.final_pairs:
         partner = arch.get_cz_partner(model.locations[final[a]])
         if partner is None or partner.encode() != model.locations[final[b]].encode():
             raise PlanError(f"pair ({a}, {b}) does not end in one entangling slot")

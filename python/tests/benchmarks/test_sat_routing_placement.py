@@ -94,3 +94,66 @@ def test_two_spectators_must_leave_a_shared_slot():
     assert crowded.goal_reached(states[-1])
     with pytest.raises(PlanError):
         replay(crowded, [])
+
+
+def _two_layer_instance(model: RoutingModel, rng: random.Random) -> RoutingInstance:
+    nloc = len(model.locations)
+    n = rng.randint(3, min(5, nloc // 2))
+    order = list(range(n))
+    rng.shuffle(order)
+    now = tuple((order[2 * i], order[2 * i + 1]) for i in range(rng.randint(1, n // 2)))
+    rng.shuffle(order)
+    nxt = tuple((order[2 * i], order[2 * i + 1]) for i in range(rng.randint(1, n // 2)))
+    locs = rng.sample(range(nloc), n)
+    return RoutingInstance(model, dict(enumerate(locs)), {}, pairs=now, next_pairs=nxt)
+
+
+@pytest.mark.parametrize("path", SMALL[:3], ids=lambda p: p.stem)
+def test_lookahead_optimum_matches_brute_force_bfs(path: Path):
+    model = _model(path)
+    rng = random.Random(f"lookahead-{path.stem}")
+    for _ in range(3):
+        inst = _two_layer_instance(model, rng)
+        report = solve_optimal(inst, max_horizon=10)
+        oracle = bfs_optimum(inst, max_depth=10, max_states=20_000)
+        if not oracle.complete:
+            continue
+        assert report.optimum == oracle.optimum
+        if report.plan is not None:
+            replay(
+                inst, report.plan.lane_addresses(model.lanes), report.plan.milestones
+            )
+
+
+def test_joint_two_layer_plan_is_never_worse_than_greedy():
+    from benchmarks.sat_routing.encoding import EncodingOptions
+
+    model = _model(ARCH / "gate_2x2_s4_hypercube_hypercube.json")
+    rng = random.Random(5)
+    for _ in range(3):
+        inst = _two_layer_instance(model, rng)
+        first = solve_optimal(
+            RoutingInstance(model, inst.initial, {}, pairs=inst.pairs)
+        )
+        assert first.plan is not None and first.optimum is not None
+        second = solve_optimal(
+            RoutingInstance(model, first.plan.states[-1], {}, pairs=inst.next_pairs)
+        )
+        assert second.optimum is not None
+        greedy = first.optimum + second.optimum
+        lex = solve_optimal(inst, options=EncodingOptions(first_cz_by=first.optimum))
+        joint = solve_optimal(inst)
+        assert joint.optimum is not None and lex.optimum is not None
+        assert joint.optimum <= lex.optimum <= greedy
+        assert lex.plan is not None and lex.plan.milestones[0] <= first.optimum
+
+
+def test_lookahead_replay_needs_the_cz_step():
+    model = _model(ARCH / "gate_2x2_s4_hypercube_hypercube.json")
+    inst = _two_layer_instance(model, random.Random(1))
+    report = solve_optimal(inst, max_horizon=10)
+    assert report.plan is not None
+    layers = report.plan.lane_addresses(model.lanes)
+    replay(inst, layers, report.plan.milestones)
+    with pytest.raises(PlanError):
+        replay(inst, layers)
