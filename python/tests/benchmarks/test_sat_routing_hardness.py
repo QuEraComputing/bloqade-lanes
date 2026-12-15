@@ -76,3 +76,30 @@ def test_optimal_routing_on_the_double_pinwheel_moves_atoms_back():
         inst.model.lanes[shot.lanes[0]].address.direction for shot in report.plan.shots
     }
     assert Direction.BACKWARD in directions
+
+
+def test_bus_schedule_bound_is_a_lower_bound_and_tight_on_small_gemini_staging():
+    from benchmarks.sat_routing.experiments import (
+        make_cz_staging_instance,
+        make_instance,
+    )
+    from benchmarks.sat_routing.relaxation import bus_schedule_bound
+
+    model = RoutingModel.from_json(GEMINI_PHYSICAL.read_text(encoding="utf-8"))
+    for seed in range(3):
+        inst = make_cz_staging_instance(model, 4, seed)
+        bound = bus_schedule_bound(inst, time_limit_s=60)
+        exact = solve_optimal(inst, max_horizon=12)
+        assert bound.status == "proved" and bound.value == exact.optimum
+    small = RoutingModel.from_json(
+        (
+            Path(__file__).resolve().parents[1]
+            / "fixtures/arch/gate_2x2_s4_hypercube_hypercube.json"
+        ).read_text(encoding="utf-8")
+    )
+    for seed in range(4):
+        inst = make_instance(small, 4, 0, seed)
+        bound = bus_schedule_bound(inst, time_limit_s=60)
+        exact = solve_optimal(inst, max_horizon=14)
+        assert bound.status == "proved"
+        assert exact.optimum is not None and bound.value <= exact.optimum

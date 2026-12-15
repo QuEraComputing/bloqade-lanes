@@ -9,19 +9,20 @@ shots" (idle steps are allowed), so satisfiability is monotone in ``T``.
 
 from __future__ import annotations
 
-import os
-import pickle
-import select
-import signal
+import multiprocessing
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pysat.solvers import Solver
 
+from ._solver_worker import solve_in_child
 from .encoding import Encoding, EncodingOptions, Plan
 from .model import RoutingInstance
+
+if TYPE_CHECKING:
+    from multiprocessing.context import ForkServerContext, SpawnContext
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ def solve_horizon(
     t0 = time.perf_counter()
     enc = Encoding(instance, horizon, options or EncodingOptions())
     t1 = time.perf_counter()
-    if time_limit_s is None or not hasattr(os, "fork"):
+    if time_limit_s is None:
         sat, assignment, stats = _solve(enc.clauses, solver_name)
     else:
         sat, assignment, stats = _solve_with_deadline(
@@ -111,50 +112,56 @@ def _solve(clauses: Sequence[Sequence[int]], solver_name: str) -> _Outcome:
         return sat, model, dict(solver.accum_stats() or {})
 
 
+_MP_CONTEXT: ForkServerContext | SpawnContext | None = None
+
+
+def _mp_context() -> ForkServerContext | SpawnContext:
+    """A start method that is safe in a multi-threaded parent.
+
+    ``forkserver`` forks children from a clean single-threaded server, so
+    no lock held by another thread of this process can be inherited in a
+    locked state; ``spawn`` is the fallback where forkserver does not exist.
+    """
+    global _MP_CONTEXT
+    if _MP_CONTEXT is None:
+        if "forkserver" in multiprocessing.get_all_start_methods():
+            _MP_CONTEXT = multiprocessing.get_context("forkserver")
+        else:
+            _MP_CONTEXT = multiprocessing.get_context("spawn")
+    return _MP_CONTEXT
+
+
 def _solve_with_deadline(
     clauses: Sequence[Sequence[int]], solver_name: str, time_limit_s: float
 ) -> _Outcome:
-    """Solve in a forked child and kill it at the deadline.
+    """Solve in a child process and kill it at the deadline.
 
     PySAT cannot interrupt CaDiCaL (``Solver.interrupt`` raises for it), so
     the limit is enforced at process level, which works for every solver.
     Returns ``(None, None, {})`` on timeout.
     """
-    read_fd, write_fd = os.pipe()
-    pid = os.fork()
-    if pid == 0:  # child: solve, send the outcome, exit without cleanup
-        status = 1
-        try:
-            os.close(read_fd)
-            payload = pickle.dumps(_solve(clauses, solver_name))
-            with os.fdopen(write_fd, "wb") as out:
-                out.write(payload)
-            status = 0
-        finally:
-            os._exit(status)
-    os.close(write_fd)
-    deadline = time.monotonic() + time_limit_s
-    chunks: list[bytes] = []
+    ctx = _mp_context()
+    receiver, sender = ctx.Pipe(duplex=False)
+    child = ctx.Process(
+        target=solve_in_child, args=(sender, list(clauses), solver_name), daemon=True
+    )
+    child.start()
+    sender.close()
     try:
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                os.kill(pid, signal.SIGKILL)
-                os.waitpid(pid, 0)
-                return None, None, {}
-            ready, _, _ = select.select([read_fd], [], [], remaining)
-            if not ready:
-                continue
-            chunk = os.read(read_fd, 1 << 20)
-            if not chunk:
-                break
-            chunks.append(chunk)
+        if not receiver.poll(time_limit_s):
+            child.kill()
+            child.join()
+            return None, None, {}
+        try:
+            sat, model, stats = receiver.recv()
+        except EOFError as err:
+            child.join()
+            raise RuntimeError(
+                f"SAT solver child exited with status {child.exitcode}"
+            ) from err
     finally:
-        os.close(read_fd)
-    _, status = os.waitpid(pid, 0)
-    if status != 0 or not chunks:
-        raise RuntimeError(f"SAT solver child exited with status {status}")
-    sat, model, stats = pickle.loads(b"".join(chunks))
+        receiver.close()
+    child.join()
     return sat, model, stats
 
 

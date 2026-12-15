@@ -662,6 +662,66 @@ lower bound than lane distance, symmetry between interchangeable atoms or
 shots, or decomposition (for example by zone or by time window). Tuning the
 clauses will not get there.
 
+### 5.7 The fixed Gemini spec at low filling
+
+On one fixed spec there are finitely many instances, so NP-hardness is not
+defined there. The question for Gemini is practical: how far up in filling can
+the exact method go, and how good are the heuristics there? For a growing
+Gemini-like family restricted to at most half filling, hardness is open. The
+constructions of §4 and §4.1 rely on blocked sites, which are immovable atoms,
+so counted as filling they sit far above one half.
+
+Two instance families on the physical spec (160 sites), three seeds each, with
+60 s per SAT call and a 120 s budget:
+
+* **CZ staging**, the shape CZ placement hands the router: atoms on home
+  sites, paired; in each pair one atom moves to the site next to its partner.
+* **random**, as in §5.4.
+
+| kind | atoms | fill | SAT solved | distance bound | `T*` | entropy | A\* | IDS |
+|---|---:|---:|---|---|---|---|---|---|
+| CZ staging | 4 | 2.5% | 3/3 | 2, 3, 3 | 4, 5, 5 | 4, 5, 5 | 4, 5, 5 | 4, 5, 5 |
+| CZ staging | 8 | 5% | 3/3 | 5, 3, 4 | 8, 8, 9 | 9, 8, 10 | 8, 8, 9 | 10, 8, 9 |
+| CZ staging | 12 | 7.5% | 0/3 | 5, 3, 4 | – | 14, 10, 12 | –, 10, 11 | 14, 11, 12 |
+| CZ staging | 16 | 10% | 0/3 | 5, 4, 4 | – | 16, 14, 15 | – | 19, 14, 17 |
+| CZ staging | 32 | 20% | 0/3 | 5, 5, 4 | – | 30, 30, 31 | – | 35, 35, 34 |
+| random | 4 | 2.5% | 3/3 | 3, 4, 4 | 7, 9, 9 | 9, 9, 9 | 8, 9, 9 | 9, 11, 9 |
+| random | 8 | 5% | 0/3 | 4, 4, 3 | – | 19, 18, 14 | – | 18, 18, 14 |
+| random | 32 | 20% | 0/3 | 4, 5, 4 | – | 59, 54, 55 | – | 70, –, 62 |
+
+(`–` for a strategy: no plan within 20,000 expansions.)
+
+* **Exact solving stops at about 5% fill**, far below half filling. Where it
+  succeeds, A\* is optimal in 8 of 9 instances and entropy is within 1–2 shots.
+* **Plans grow about linearly with the number of moving atoms**, while the
+  distance bound stays at 4–5. Congestion cannot explain that at 10–20% fill.
+
+**What fills the gap: bus ordering.** At low fill most of a shot's rectangle
+sweeps over empty cells, so what limits sharing is that each shot runs only
+*one* bus group, while different atoms need different groups in different
+orders. `relaxation.py` keeps only that rule: a plan is a sequence of bus
+groups, and each atom must be able to walk to its target using a subsequence of
+it. Rectangles, collisions and forced movement are dropped. Every real plan is
+such a sequence, so the relaxed optimum `T_bus` is a valid lower bound. It is a
+shortest common supersequence over the atoms' route languages.
+
+* Where both are known, `T_bus = T*` in 7 of 8 instances. CZ staging matches
+  in all five; on the sixth the relaxation timed out, but its proven bound
+  of 9 already equals `T*`. Random gives 7, 8, 9 against 7, 9, 9. So **at low fill, routing on Gemini is
+  essentially a bus-scheduling problem**, and spatial packing is nearly free.
+* The relaxation is itself hard for generic SAT. It times out from about 12
+  atoms, with proven bounds of 9–10 against heuristic plans of 14–59 shots. The
+  hard core survives even with congestion removed.
+
+This points to how routing on Gemini can actually be solved: as **bus
+scheduling plus per-shot packing**. Choose the order of bus groups, which is a
+supersequence problem over at most 52 symbols with short, highly structured
+routes, then pack each shot's atoms into rectangles on one bus group's 8 × 5
+grid, which is tiny and exact. Generic SAT spends its effort rediscovering that
+structure. For CZ staging the routes are a word-bus crossing followed by
+site-bit flips, and the flips commute, so the scheduling side is far more
+constrained than general shortest common supersequence.
+
 ---
 
 ## 6. Validation

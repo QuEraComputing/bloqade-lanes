@@ -69,6 +69,8 @@ class Job:
     heuristics: bool = False
     bfs: bool = False
     bfs_max_states: int = 30_000
+    kind: str = "random"
+    """``random`` or ``cz_staging`` (see :func:`make_cz_staging_instance`)."""
 
 
 def make_instance(
@@ -83,6 +85,28 @@ def make_instance(
     return RoutingInstance(
         model, dict(enumerate(starts)), dict(enumerate(goals)), walls
     )
+
+
+def make_cz_staging_instance(
+    model: RoutingModel, atoms: int, seed: int
+) -> RoutingInstance:
+    """A CZ-staging step: atoms on home sites, paired up; in each pair one atom
+    moves next to the other (its entangling partner site), the other stays.
+
+    This is the shape of the routing problems CZ placement hands the router.
+    ``atoms`` must be even.
+    """
+    rng = random.Random(seed)
+    arch = model.arch
+    home = [v for v, loc in enumerate(model.locations) if arch.is_home_position(loc)]
+    picks = rng.sample(home, atoms)
+    initial = dict(enumerate(picks))
+    target = dict(initial)
+    for q in range(0, atoms, 2):
+        partner = arch.get_cz_partner(model.locations[picks[q + 1]])
+        assert partner is not None
+        target[q] = model.index_of(partner)
+    return RoutingInstance(model, initial, target)
 
 
 def _heuristic_rows(inst: RoutingInstance) -> dict[str, Any]:
@@ -121,7 +145,10 @@ def _heuristic_rows(inst: RoutingInstance) -> dict[str, Any]:
 
 def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     model = RoutingModel.from_json(ARCHS[job.arch].read_text(), job.capacity)
-    inst = make_instance(model, job.atoms, job.blocked, job.seed)
+    if job.kind == "cz_staging":
+        inst = make_cz_staging_instance(model, job.atoms, job.seed)
+    else:
+        inst = make_instance(model, job.atoms, job.blocked, job.seed)
     t0 = time.perf_counter()
     report = solve_optimal(
         inst,
@@ -139,6 +166,7 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "study": job.study,
         "arch": job.arch,
         "variant": job.variant,
+        "kind": job.kind,
         "solver": job.solver,
         "capacity": "x".join(map(str, job.capacity)) if job.capacity else "none",
         "locations": size["locations"],
@@ -279,12 +307,29 @@ def explicit_jobs(seeds: int) -> Iterator[Job]:
                 yield Job("explicit", arch, atoms, seed, bfs=True)
 
 
+def gemini_jobs(seeds: int) -> Iterator[Job]:
+    """The fixed Gemini physical spec (160 sites) at fillings up to 20%."""
+    for kind in ("cz_staging", "random"):
+        for atoms in (4, 8, 12, 16, 24, 32):
+            for seed in range(seeds):
+                yield Job(
+                    "gemini",
+                    "gemini_physical",
+                    atoms,
+                    seed,
+                    kind=kind,
+                    heuristics=True,
+                    budget_s=120.0,
+                )
+
+
 STUDIES: dict[str, Callable[[int], Iterable[Job]]] = {
     "density": density_jobs,
     "constraints": constraint_jobs,
     "ablation": ablation_jobs,
     "archs": arch_jobs,
     "explicit": explicit_jobs,
+    "gemini": gemini_jobs,
 }
 
 
@@ -314,7 +359,7 @@ def main(argv: list[str] | None = None) -> None:
             rows.append(row)
             calls.extend(job_calls)
             print(
-                f"[{i}/{len(jobs)}] {row['arch']} {row['variant']} cap={row['capacity']} "
+                f"[{i}/{len(jobs)}] {row['arch']} {row['kind']} cap={row['capacity']} "
                 f"n={row['atoms']} b={row['blocked']} seed={row['seed']}: "
                 f"{row['status']} T*={row['optimum']} lb={row['lower_bound']} "
                 f"solve={row['total_solve_s']}s",
