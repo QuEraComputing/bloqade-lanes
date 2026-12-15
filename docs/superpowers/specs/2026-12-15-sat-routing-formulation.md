@@ -794,6 +794,35 @@ Gemini in seconds. That is small enough to use the SAT as an exact
 sub-solver: for example on batches of pairs within a CZ layer, or to certify
 and repair the heuristic's placement for a few pairs at a time.
 
+### 5.9 Short windows cut from heuristic plans
+
+Stitching SAT solves is safe when boundary states are handed over exactly: a
+shot's validity depends only on the state it acts on, so any segment
+`S_i → S_j` can be replaced by another segment with the same end states.
+`window_bench.py` cuts windows of 3, 5 and 8 shots from entropy plans on
+Gemini physical, at up to 80 atoms (50% fill), and re-solves each exactly with
+both ends fixed. In the *frozen* variant, atoms that do not move in the
+original window are blocked sites; otherwise every atom may move.
+
+| window | median time, all movable | median time, frozen | worst | clauses |
+|---|---|---|---|---|
+| 3 shots | ~0.2 s | ~0.15 s | 0.4 s | 1 k – 35 k |
+| 5 shots | 0.5–1 s | 0.3–0.6 s | 1.0 s | 6 k – 150 k |
+| 8 shots | 8–33 s | 0.4–15 s | 61 s | 20 k – 470 k |
+
+* **All 108 windows were solved to proven optimality**, at every atom count.
+  Cost follows the window length and the number of atoms that move in it, not
+  the total atom count. Freezing non-movers cuts the formula 4–20× and the
+  time 2–20×; in 1 of 54 windows it missed a one-shot saving that the movable
+  variant found.
+* **Fixed-boundary windows barely improve the heuristic.** Only 4 of 108
+  windows got shorter, each by one shot, all at length 8. Entropy plans are
+  already near-optimal locally. The gaps of §5.8 come from global choices: the
+  slot each pair uses, and how moves of different pairs interleave across the
+  stage. To recover them, windows need freedom at a boundary, such as a free
+  pair goal at the CZ moment or unfrozen atoms of a few chosen pairs over a
+  longer span.
+
 ---
 
 ## 6. Validation
