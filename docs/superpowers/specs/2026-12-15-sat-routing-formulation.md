@@ -21,7 +21,9 @@ Summary of findings:
    at all is a pebble-motion question, decidable in polynomial time. Minimising
    the number of shots is NP-complete over the class of ArchSpecs. It stays
    NP-hard with two lockstep site buses on one grid-shaped word and an AOD
-   capacity of 1×1 (§4).
+   capacity of 1×1 (§4). For uncapped Gemini-like specs it is open. Routing
+   there contains a biclique toggle game whose value lies between two NP-hard
+   numbers, and optimal plans can require moving atoms back (§4.1).
 3. **Size is not the obstacle; horizon is.** CDCL effort grows about 4× per
    extra shot of horizon. On both 16- and 32-site test archs the exact method
    stops at roughly 7–8 atoms and `T* ≈ 10`, on formulas of only 10–25 k
@@ -316,6 +318,93 @@ D1 together with D2:
 A tone choice that moves the atoms you want while not moving, or not landing
 on, the ones you don't is a biclique-like condition on the occupancy pattern.
 That condition is what the solver searches over, and B3 tightens it further.
+
+### 4.1 Gemini-like specs: a reduction, and a counterexample to the obvious finish
+
+This is an attempt to settle the open case. The approach is not yet a proof,
+but it ruled out the natural way of finishing one. Code:
+`python/benchmarks/sat_routing/hardness.py`; tests:
+`python/tests/benchmarks/test_sat_routing_hardness.py`.
+
+**The structure.** The physical spec has 5 rows. Each row holds two home words
+(`4r`, `4r+2`) and two partner words (`4r+1`, `4r+3`), with 8 sites per word
+along x. Its connectivity is:
+
+* three site buses forming a hypercube on the site index, acting in lockstep
+  on every partner word;
+* word buses from every home row to every partner row, one bus per row
+  offset: bipartite all-to-all;
+* one partner-to-partner bus per row, and four site-mapped home-to-partner
+  buses.
+
+Call the family with `2^k` sites per word and `R` rows *Gemini-like*.
+
+**Reduction to a toggle game.** Fix site bus `b` and block everything except
+chosen sites of the partner words:
+
+* in words `4r+1`, keep only sites whose bits other than `b` have even parity;
+* in words `4r+3`, keep only sites whose bits other than `b` have odd parity.
+
+Then no other hypercube edge and no partner-to-partner lane joins two kept
+sites. Blocking the home words removes every row-changing lane. What remains is
+the bit-`b` matching on about `2^(k−1)` columns × `R` rows.
+
+Now take any bipartite graph `H` on those columns and rows. Put an atom on the
+source of each edge cell, target it at the cell's destination, and block both
+ends of every other cell. Routing is then exactly this game: a forward shot moves
+a biclique of uncrossed edges across, and a backward shot moves a biclique of
+crossed edges back. Write `f(H)` for its minimum length. On the physical spec
+(`k = 3`, a 4 × 5 game), the routing optimum equals `f(H)` on all 25 random
+graphs checked.
+
+**Sandwich.** `bc(H) ≤ f(H) ≤ bp(H)`, the biclique cover and partition numbers.
+A forward-only plan is a partition. Conversely, the shots holding each edge's
+last forward move cover `H`. Both bounds are NP-hard to compute: cover by
+Orlin (1977), partition by Jiang and Ravikumar (1993). So `f = bp` would finish
+the proof.
+
+**`f = bp` is false.** It held on every graph up to 3 × 4 (all 4,095) and on 859
+random graphs up to 4 × 5. The natural lemma `bp(X \ B) ≤ bp(X) + 1` (one
+backward move costs at most one piece) fails on a pinwheel tiling of a 3 × 3
+block `B`: `bp` goes from 5 to 8. Building on that, `double_pinwheel()` takes
+two different pinwheel tilings of the same core, each piece extended by a
+private column and row. It has 47 edges, with:
+
+* `bc = 10`;
+* `f = 11`: forward one tiling, pull `B` back, forward the other;
+* `bp = 13`, exact by integer programming.
+
+On a spec with two 13 × 13 words joined by one word bus, the routing SAT proves
+the optimum is 11. The plan replays through `validate_moves` and contains a
+backward shot: the 9 core atoms cross, return, and cross again.
+
+So **an optimal plan can require moving atoms back**. Any plan in which each
+atom moves only once costs two more shots here. This also matters for move
+generators that never move a resolved atom.
+
+**What remains open.** The routing value is sandwiched between two NP-hard
+quantities, but not equal to either. Three ways to finish:
+
+* **A gap reduction.** Find instances whose YES case has a small *partition*
+  and whose NO case has no small *cover*. Chalermsook, Heydrich, Holm and
+  Karrenbauer (2014) claimed that gap for partition, but the authors later
+  acknowledged the claim was wrong; their cover result stands.
+* **A restricted class.** Find a graph class on which backward moves provably
+  never help and partition stays NP-hard.
+* **Emulate a 1 × 1 cap.** Block so that each bus group keeps at most one usable
+  cell per row and per column. Then every shot is a single lane, and the
+  (m² − 1)-puzzle can be embedded. The all-to-all rows make the required
+  sparse, induced embedding the hard part.
+
+A related problem, depth-optimal addressing of 2-D arrays with row and column
+controls, has been cast as exact binary matrix factorization (arXiv
+2401.13807). That is the forward-only, partition side of this game.
+
+**Columns versus rows.** In this reduction both have to grow. If `H` has only `a`
+columns, rows with equal neighbourhoods behave identically in the game, so
+`H` collapses to at most `2^a` row types and `f(H)` is a constant-size
+computation. The same holds with columns and rows swapped. Hardness through
+bicliques therefore needs `min(columns, rows)` to be unbounded.
 
 ---
 
@@ -642,3 +731,10 @@ report.optimum, report.plan.lane_addresses(model.lanes)
   Journal of Symbolic Computation 10, 1990.
 * R. Peeters. *The maximum edge biclique problem is NP-complete.* Discrete
   Applied Mathematics 131, 2003.
+* J. Orlin. *Contentment in graph theory: covering graphs with cliques.*
+  Indagationes Mathematicae 80, 1977.
+* T. Jiang, B. Ravikumar. *Minimal NFA problems are hard.* SIAM Journal on
+  Computing 22, 1993.
+* P. Chalermsook, S. Heydrich, E. Holm, A. Karrenbauer. *Nearly tight
+  approximability results for minimum biclique cover and partition.* ESA 2014.
+  The partition claim was later acknowledged to be wrong.
