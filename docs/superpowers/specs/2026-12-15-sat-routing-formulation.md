@@ -1,0 +1,644 @@
+# Exact SAT formulation of lane-based routing
+
+Status: **research note, 2026-12-15.** Code: `python/benchmarks/sat_routing/`.
+Tests: `python/tests/benchmarks/test_sat_routing.py`.
+
+The question: what is the exact combinatorial problem the routing search
+solves, how hard is it, and which of its constraints make it hard? This note
+answers by writing the problem down as a SAT formula that is exact with respect
+to the validator's rules, then studying that formula in theory and on the
+small architectures in the fixture set.
+
+Summary of findings:
+
+1. **The formula is small; the problem is not.** For a horizon of `T` shots the
+   CNF has `O(T · (n·|Λ| + Σ_k |X_k|·|Y_k|))` clauses (`n` atoms, `|Λ|` lanes,
+   `X_k × Y_k` the source grid of bus group `k`). The AOD rectangle is what
+   makes this polynomial: a shot is the product of the columns and rows it
+   drives, so `|X_k| + |Y_k|` tone variables stand for all
+   `(2^|X_k| − 1)(2^|Y_k| − 1)` rectangles of a group.
+2. **Feasibility is easy; optimality is hard.** Whether a target is reachable
+   at all is a pebble-motion question, decidable in polynomial time. Minimising
+   the number of shots is NP-complete over the class of ArchSpecs. It stays
+   NP-hard with two lockstep site buses on one grid-shaped word and an AOD
+   capacity of 1×1 (§4).
+3. **Size is not the obstacle; horizon is.** CDCL effort grows about 4× per
+   extra shot of horizon. On both 16- and 32-site test archs the exact method
+   stops at roughly 7–8 atoms and `T* ≈ 10`, on formulas of only 10–25 k
+   clauses. Refutations (`F(T)` unsatisfiable for `T < T*`) take about half
+   the time. Tightening the AOD tone cap makes it markedly harder, not
+   easier (§5).
+
+---
+
+## 1. The problem, as the code defines it
+
+Everything below is read off the code, not the hardware. The rules are the
+ones `ArchSpec::check_lanes`, `AtomStateData::validate_moves` and the search
+model enforce. The rule labels are the exhaustive generator's
+(`crates/bloqade-lanes-search/src/generators/exhaustive.rs`).
+
+**State.** A configuration places `n` atoms on distinct locations
+`(zone, word, site)`. Some locations are *blocked*: they hold immovable
+obstacles.
+
+**Lane.** A directed edge `src → dst` between locations, defined by one bus
+(site, word or zone bus) in one direction. Every bus lane exists in both
+directions, so the lane graph is symmetric.
+
+**Shot.** One AOD operation: a set of lanes executed simultaneously. A shot is
+valid when:
+
+| Rule | Statement | Enforced by |
+|---|---|---|
+| S1, S2, S4 | every lane is a valid address of the spec, no duplicates, bus membership | `check_lane`, `check_lane_group_membership` |
+| **S3** | all lanes share `(move_type, zone_id, bus_id, direction)`: one *bus group* | `check_lane_group_consistency` |
+| **S5** | the lanes' source positions form a complete grid (the Cartesian product of their distinct x and y values), and so do the destinations | `check_lane_group_geometry` |
+| D1 | an atom at the source of a lane in the shot moves along it; lanes with empty sources are *fillers* | `validate_moves` |
+| **D2** | every destination is empty, or its occupant leaves on another lane of the same shot (conveyor chain); fillers included | `validate_moves` |
+| D3 | no two lanes share a destination | `validate_moves` (implied by bus validation) |
+| **B1** | a blocked site is never a lane source and never vacates | search model |
+| B2 | at least one atom moves | search model |
+| **B3** | at most `aod_capacity.x` distinct source columns and `.y` rows | search model (`AodCapacity::admits`) |
+
+**Routing problem.** Given an initial configuration, a target location for
+each atom (optionally only for some atoms), and the blocked set: find the
+fewest shots that reach the target. This is `TargetSolver.solve` with the
+`AllAtTarget` goal and `UniformCost`.
+
+### 1.1 Structural facts the formulation relies on
+
+These are properties of the model, each checked rather than assumed.
+
+* **A shot is a rectangle of cells.** Lay a bus group's lanes out by source
+  position: its distinct source x values are the group's *columns* `X_k`, its
+  distinct source y values its *rows* `Y_k`. By S5, a valid shot drives a
+  column set `X' ⊆ X_k` and a row set `Y' ⊆ Y_k` and contains exactly the
+  lanes on the cells `X' × Y'`, each of which must hold a lane. This holds
+  given two properties of the group, which `RoutingModel.from_arch` checks:
+  **P1**, no two lane sources share a position; and **P2**, the
+  source → destination map is separable (a source column maps to one
+  destination column, and a source row to one destination row). Under P2 the
+  destination set of `X' × Y'` is `f_x(X') × f_y(Y')`, so the
+  destination-side grid check of S5 can never fail. Every bundled and fixture
+  spec satisfies both. The test suite also confirms by power set that the
+  lane subsets `check_lanes` accepts are exactly these products.
+* **Full grids.** On every fixture spec and both Gemini specs, *every* cell of
+  every group's source grid holds a lane (`grid_cells == lanes` in
+  `RoutingModel.summary()`). The static rectangle rule therefore constrains
+  nothing on these specs: any column set times any row set is a legal
+  rectangle. Holes appear only where a lane touches a blocked site.
+* **One hop per shot.** A shot moves each atom along at most one lane. So the
+  lane-graph distance `d(u, v)`, with blocked sites removed, is an exact lower
+  bound on the shots an atom needs, whatever the other atoms do.
+* **Mover-tight shots.** Dropping from a valid shot every column and every row
+  that holds no moving atom leaves a valid shot with the same effect. Fillers
+  are never needed, because a chain's successor is itself a mover and so keeps
+  its own column and row.
+* **Shots serialise.** By D2 and per-bus acyclicity (rotations are rejected by
+  `ArchSpec::validate`), the movers of a shot form disjoint chains. Executing
+  each chain head-first, one lane at a time, reaches the same configuration,
+  and every single lane into an empty site is itself a valid 1×1 shot.
+
+---
+
+## 2. The formula `F(T)`: "at most `T` shots"
+
+Bounded-horizon planning: states `t = 0..T`, shots `s = 0..T−1`, shot `s`
+taking state `s` to `s + 1`.
+
+### 2.1 Variables
+
+| Variable | Meaning |
+|---|---|
+| `A[q,v,t]` | atom `q` is at location `v` at time `t` |
+| `O[v,t]` | location `v` is occupied at time `t` |
+| `S[k,s]` | shot `s` draws from bus group `k` |
+| `C[k,i,s]` | shot `s` drives source column `i` of group `k` (an x tone) |
+| `R[k,j,s]` | shot `s` drives source row `j` of group `k` (a y tone) |
+| `L[ℓ,s]` | lane `ℓ` is in shot `s` |
+| `U[v,s]` | the occupant of `v`, if any, leaves `v` in shot `s` |
+| `I[s]` | shot `s` is idle |
+
+For lane `ℓ`, write `src ℓ`, `dst ℓ`, its group `k(ℓ)` and its cell
+`(col ℓ, row ℓ)`. Write `succ(ℓ)` for the lane of the same group leaving
+`dst ℓ`, if there is one. Because a bus is a function, there is at most one.
+
+### 2.2 Constraints
+
+| # | Family (code name) | Clauses | Rule |
+|---|---|---|---|
+| 1 | `init`, `goal` | `A[q, init_q, 0]`, `A[q, goal_q, T]` | |
+| 2 | `occupancy` | `A[q,v,t] → O[v,t]` | |
+| 3 | `atom_amo` | `AMO_v A[q,v,t]` for `t ≥ 1` | |
+| 4 | `tone_link` | `C[k,i,s] → S[k,s]`, `R[k,j,s] → S[k,s]` | |
+| 5 | `nonempty` | `S[k,s] → ∨_i C[k,i,s]`, `S[k,s] → ∨_j R[k,j,s]` | |
+| 6 | `one_group` | `AMO_k S[k,s]` | S3 |
+| 7 | `hole` | `¬C[k,i,s] ∨ ¬R[k,j,s]` for each cell with no lane, or whose lane leaves or enters a blocked site | S5, B1, D2 on obstacles |
+| 8 | `lane_def` | `L[ℓ,s] ↔ C[k(ℓ), col ℓ, s] ∧ R[k(ℓ), row ℓ, s]` | S5 (the rectangle is a product) |
+| 9 | `capacity` | `Σ_i C[k,i,s] ≤ c_x`, `Σ_j R[k,j,s] ≤ c_y` | B3 |
+| 10 | `vacate_def` | `U[v,s] ↔ ∨_{src ℓ = v} L[ℓ,s]` | |
+| 11 | `move` | `A[q, src ℓ, s] ∧ L[ℓ,s] → A[q, dst ℓ, s+1]` | D1 |
+| 12 | `frame` | `A[q,v,s] ∧ ¬U[v,s] → A[q,v,s+1]` | |
+| 13 | `destination` | `L[ℓ,s] ∧ O[dst ℓ, s] → L[succ(ℓ), s]` (last literal dropped if no `succ`) | D2 |
+| 14 | `idle` | `I[s] ↔ ¬∨_k S[k,s]`, `I[s] → I[s+1]` | symmetry breaking |
+
+Cardinality constraints (3, 6, 9) use the sequential-counter encoding
+(pairwise below five literals).
+
+**Not encoded, deliberately.** S1, S2, S4 and D3 hold by construction, since
+the model only contains the spec's own lanes and each group's destinations are
+checked distinct. B2 is dropped: a shot that moves nothing leaves the state
+unchanged, so it never appears in a plan of minimal length.
+
+### 2.3 Why it is exact
+
+*Soundness.* Fix the tone variables `S, C, R` of every shot. Then (8) fixes
+`L` and (10) fixes `U`. By induction from (1), (11) and (12) force the
+location the execution model gives each atom at `t + 1`, and (3) makes it the
+only one, so `A` is exactly the executed state. (2) makes `O` cover the real
+occupancy. An `O` that is spuriously true only adds constraints. With `O`
+exact, (13) is D2 verbatim: within the selected group, the occupant of
+`dst ℓ` leaves in this shot iff `succ(ℓ)` is in the shot. (7) and (9) are S5,
+B1 and B3.
+
+*Completeness.* A valid plan of at most `T` shots, padded with idle shots at
+the end and with `O` set to the true occupancy, satisfies every clause.
+
+So `F(T)` is satisfiable iff a plan of at most `T` shots exists. `F` is
+monotone in `T`, and the optimum is
+`T* = min { T : F(T) satisfiable }`. `solve_optimal` searches upward from
+`LB = max_q d(init_q, goal_q)`. The first satisfiable `T` is optimal, either
+by the bound (if `T = LB`) or because `F(T − 1)` was refuted.
+
+### 2.4 Pruning that preserves the optimum
+
+* **Distance domains.** `A[q,v,t]` exists only where
+  `d(init_q, v) ≤ t` and `d(v, goal_q) ≤ T − t` (one hop per shot).
+* **Tight tones.** In shot `s`, only columns and rows containing a cell that
+  some atom can occupy at `s` get tone variables, and a group with no such
+  cell gets no `S` variable (mover-tight shots).
+* **Relevant lanes.** `L[ℓ,s]` exists only if `src ℓ` or `dst ℓ` can be
+  occupied at `s`. Other lanes in a driven rectangle are inert fillers; their
+  cells still pass through (7).
+* **Idle shots last** (14).
+
+`test_pruning_and_redundancy_options_keep_the_optimum` checks each of these
+against the unpruned formula.
+
+### 2.5 Worked example
+
+`chain_with_siding` has a site bus carrying `s0 → s1` and `s1 → s2` in each
+word. Atoms on `w0s0` and `w0s1` targeting `w0s1` and `w0s2` need one shot:
+drive column `{x(s0), x(s1)}` and row `{y(w0)}` of group `site0:fwd`. Clause
+(13) for lane `s0 → s1` reads `L[s0→s1] ∧ O[w0s1] → L[s1→s2]`, which is
+satisfied because both cells are in the rectangle. If the atom on `w0s1`
+must stay instead, (13) forbids `s0 → s1` outright. The plan then detours
+through word 1 or shuffles that atom out and back, and the optimum rises from
+2 to 4 (`test_a_parked_atom_forces_a_longer_route`).
+
+---
+
+## 3. Encoding size
+
+Per shot, before pruning (`n` atoms, `|V|` locations, `|Λ|` lanes, `K` groups):
+
+| Family | Variables | Clauses |
+|---|---|---|
+| state `A`, `O` | `n·\|V\| + \|V\|` | `occupancy`, `frame`: `2n·\|V\|`; `atom_amo`: `O(n·\|V\|)` |
+| tones `S`, `C`, `R` | `K + Σ_k (\|X_k\| + \|Y_k\|)` | `tone_link`, `nonempty`, `one_group`: `O(Σ_k (\|X_k\|+\|Y_k\|))` |
+| lanes `L`, `U` | `\|Λ\| + \|V\|` | `lane_def`: `3\|Λ\|`; `vacate_def`, `destination`: `O(\|Λ\| + \|V\|)` |
+| transitions | | `move`: `n·\|Λ\|` (ternary) |
+| holes | | `≤ Σ_k \|X_k\|·\|Y_k\| − \|Λ\|` (zero on full grids) |
+| capacity | `O(Σ_k (\|X_k\| c_x + \|Y_k\| c_y))` | same order |
+
+Total: `O(T · (n·|Λ| + Σ_k |X_k|·|Y_k|))`. That is linear in the horizon,
+the atom count and the lane count. `move` dominates once `n` is more than a
+few.
+
+A representative breakdown: `gate_4x2_s4_hypercube` (32 locations, 160
+lanes, 10 groups of up to 8 columns × 4 rows), 8 atoms, `T = 6`:
+
+| | variables | clauses | literals |
+|---|---:|---:|---:|
+| pruned (default) | 2,758 | 10,045 | 23,852 |
+| unpruned | 5,304 | 21,307 | 54,004 |
+
+Pruned clause mix: `move` 2,600, `lane_def` 2,487, `atom_amo` 1,376,
+`vacate_def` 930, `destination` 750, `occupancy` 528, `frame` 520,
+`tone_link` 491, and the rest under 160 each.
+
+For contrast, an explicit-state search branches over every valid shot. On
+these specs that is up to `Σ_k (2^|X_k| − 1)(2^|Y_k| − 1)` rectangles per
+configuration (4,410 for this spec; 156,828 for the Gemini physical spec),
+minus those the occupancy rules reject.
+The SAT encoding never enumerates them: the rectangle is a product, and a
+product is a conjunction (8).
+
+---
+
+## 4. Complexity
+
+Write ROUTE for the decision problem "given an ArchSpec, an instance and `T`,
+is there a plan of at most `T` shots?"
+
+**Feasibility is polynomial.** By §1.1 (shots serialise, single lanes are
+valid shots), the configurations reachable by shots are exactly those
+reachable by moving one atom at a time along a lane into an empty site. That
+is labelled pebble motion on the lane graph with blocked vertices deleted.
+When every atom has a target, Kornhauser, Miller and Spirakis (FOCS 1984)
+decide its feasibility in polynomial time and show that `O(|V|³)` moves
+suffice when it is feasible.
+The SAT formulation cannot certify infeasibility on its own unless some
+target is graph-unreachable (`solve_optimal` returns `unreachable` in that
+case). A connected but infeasible instance runs to `horizon_exhausted`.
+
+**ROUTE is in NP.** A plan is a certificate checkable shot by shot in
+polynomial time, and by the bound above an optimal plan has polynomially many
+shots, even if `T` is given in binary.
+
+**ROUTE is NP-hard over ArchSpecs.** Two reductions, from shortest-solution
+problems for sliding-token puzzles:
+
+* *Arbitrary graphs.* Given a graph `G` with labelled tokens and one blank,
+  build one zone, one word with a site per vertex, and one single-entry site
+  bus `[u] → [v]` per edge. Every group then holds one lane, so every shot
+  moves one token along one edge into the blank. Minimum shots equals minimum
+  moves in Goldreich's graph-generalised 15-puzzle, which he proved NP-hard
+  to minimise.
+* *Grid with lockstep buses and a 1×1 AOD.* One word of `m × m` sites on a
+  grid, with two site buses, "shift right by one column" and "shift down by
+  one row". Each is a single rectangle-to-rectangle map, a legal conveyor bus.
+  With `aod_capacity = (1, 1)` every shot moves one atom to a grid neighbour,
+  so with `m² − 1` atoms this is the `(m² − 1)`-puzzle. Ratner and Warmuth
+  (1990) proved finding its shortest solution NP-hard.
+
+Both constructions pass `ArchSpec::validate`. For `m = 3` the SAT solver
+routes random 8-puzzle scrambles optimally (`T* = 17` in two seeds checked),
+and the lane graph `RoutingModel` extracts is exactly the 3×3 grid graph. A
+scramble of odd parity has no solution. SAT cannot see that: it refuted
+horizons 3 through 30 one by one (244 s) without ever certifying
+infeasibility, whereas a parity argument (or, in general, the pebble-motion
+feasibility test) decides it immediately.
+
+So minimum-shot routing is NP-complete. The second reduction shows the
+hardness does not depend on exotic buses: it already holds for two lockstep
+buses once the AOD tone cap removes parallelism.
+
+**Even one shot is hard to choose well.** On a bus whose destinations are
+never its own sources (every bundled spec), D2 says no driven cell may land on
+an atom. Take a word bus between two words whose sites form an `a × b` grid.
+Put an atom on every source, and put an atom on the destination of cell
+`(i, j)` exactly when `(i, j)` is *not* an edge of a given bipartite graph
+`H ⊆ [a] × [b]`. A valid shot is then a biclique of `H`, and the atoms it moves
+are its edges. So "the shot that moves the most atoms" is maximum edge
+biclique, which Peeters (2003) proved NP-complete. This construction is
+checked against `validate_moves` on random graphs (all 20 agree). It is why
+move generators such as `ops/aod_grid.rs` grow rectangles greedily instead of
+searching for the best one. The SAT encoding sidesteps the issue rather than
+solving it separately: it never commits to a "best" shot, only to some shot
+per step that admits a complete plan.
+
+**What is open.** Neither reduction says anything about uncapped shots on
+Gemini-like specs. There the parallelism is exactly what the rectangle buys,
+and a reduction would have to control which atoms a rectangle picks up. I
+know of no hardness result for that case. The empirical sections measure it
+instead.
+
+**Where the difficulty comes from.** On full-grid specs the rectangle rule is
+free (no hole clauses), so the coupling that makes shots hard to choose is
+D1 together with D2:
+
+* driving a column and a row moves every atom under them, wanted or not
+  (`move` and `frame`);
+* no driven lane may land on an atom that stays (`destination`).
+
+A tone choice that moves the atoms you want while not moving, or not landing
+on, the ones you don't is a biclique-like condition on the occupancy pattern.
+That condition is what the solver searches over, and B3 tightens it further.
+
+---
+
+## 5. Empirical study
+
+Setup: CaDiCaL 1.9.5 through PySAT, one solver per horizon, a 60 s limit per
+SAT call and a 180 s budget per instance. Instances place `n` atoms on
+distinct random locations with distinct random targets (targets may be where
+other atoms start), plus optional blocked sites. Five seeds per point unless
+stated. Times are wall-clock on a shared 4-core container with four
+instances solved in parallel, so read them as orders of magnitude.
+Everything except time is deterministic per seed. Every plan returned,
+including the heuristic strategies' plans, was replayed through
+`validate_moves`.
+
+The raw instance tables are in `python/benchmarks/sat_routing/results/`.
+`python -m benchmarks.sat_routing.summarize --out
+python/benchmarks/sat_routing/results` regenerates the tables below from
+them, except §5.2, which came from a one-off run. The runner now records
+those plan-shape columns for every instance it solves.
+
+### 5.1 SAT versus explicit-state search
+
+BFS over configurations, with successors decided by the validator, against
+SAT on the same instances (three seeds):
+
+| arch | atoms | T* | BFS states (+ = capped) | branching | BFS (s) | SAT (s) |
+|---|---|---|---|---|---|---|
+| 1x4_s3 | 2 | 2, 3, 3 | 28, 40, 66 | 8.63 | 0.0093 | 0.0022 |
+| 1x4_s3 | 3 | 5, 6, 4 | 1051, 1031, 332 | 13.8 | 0.633 | 0.0174 |
+| 1x4_s3 | 4 | 4, 6, 5 | 2135, 9097, 2974 | 18.6 | 1.27 | 0.0189 |
+| 1x4_s3 | 5 | 6, 7, 5 | 30000+, 30000+, 21056 | 22.1 | 20.8 | 0.0405 |
+| 4x2_s2 | 2 | 5, 5, 4 | 195, 183, 166 | 9.39 | 0.0956 | 0.0092 |
+| 4x2_s2 | 3 | 6, 5, 5 | 3020, 2044, 1755 | 15.3 | 1.2 | 0.0211 |
+| 4x2_s2 | 4 | 4, 6, 6 | 3762, 25602, 26090 | 21 | 16.2 | 0.021 |
+| 4x2_s2 | 5 | 7, 6, 8 | 30000+, 30000+, 30000+ | 25.4 | 11 | 0.129 |
+
+"Branching" is the mean number of *distinct* child configurations per state.
+It grows roughly linearly in the atom count, so the reachable state space
+grows like `(|V| choose n) · n!` and BFS hits its 30,000-state cap at five
+atoms. SAT stays under 0.2 s throughout. At this size the explicit space is
+the obstacle, not the logic.
+
+### 5.2 How the optimal plans use the rectangle
+
+From optimal plans on ten seeds each (a one-off run with a 30 s limit per call):
+
+| arch | atoms | cap | mean `T*` | movers / shot | shots moving > 1 atom | 2-D rectangles (>1 col and >1 row) | conveyor shots |
+|---|---|---|---:|---:|---:|---:|---:|
+| `2x2_s4` | 6 | none | 8.2 | 1.78 | 55% | 12% | 0% |
+| `2x2_s4` | 6 | 1×1 | 10.2 (4 of 10 solved in 30 s) | 1.00 | 0% | 0% | 0% |
+| `4x2_s4` | 8 | none | 9.0 (6 of 10 solved in 30 s) | 2.30 | 70% | 50% | 0% |
+
+Optimal plans use the parallelism heavily: on the 2-D spec half of all shots
+are genuine rectangles. Conveyor chains never appear, because the hypercube
+buses are endpoint-disjoint (no bus destination is a source of the same bus).
+On these specs D2 reduces to "no driven lane lands on any atom".
+
+### 5.3 Constraints: AOD capacity and blocked sites
+
+`gate_4x2_s4_hypercube` (source grids up to 8 columns × 4 rows), 6 atoms:
+
+| capacity | blocked | solved | LB | T* | SAT calls | clauses at T* | total (s) | max (s) |
+|---|---|---|---|---|---|---|---|---|
+| 1x1 | 0 | 1/5 | 4 | 11 | 9 | 27,445 | 116 | 136 |
+| 1x1 | 4 | 1/5 | 4 | 13 | 11 | 27,529 | 126 | 135 |
+| 1x1 | 8 | 1/5 | 4 | 12 | 11 | 23,032 | 112 | 138 |
+| 2x1 | 0 | 5/5 | 4 | 11 | 8 | 24,781 | 22.3 | 68.4 |
+| 2x1 | 4 | 5/5 | 4 | 11 | 9 | 21,152 | 17.7 | 56.7 |
+| 2x1 | 8 | 4/5 | 4 | 11.5 | 9 | 19,006 | 18.6 | 109 |
+| 2x2 | 0 | 5/5 | 4 | 9 | 7 | 18,751 | 15.5 | 22.8 |
+| 2x2 | 4 | 5/5 | 4 | 9 | 7 | 16,015 | 3.39 | 15.7 |
+| 2x2 | 8 | 5/5 | 4 | 10 | 7 | 15,087 | 1.94 | 70.4 |
+| 4x2 | 0 | 5/5 | 4 | 9 | 7 | 18,450 | 5 | 21.6 |
+| 4x2 | 4 | 5/5 | 4 | 9 | 7 | 15,739 | 2.24 | 13.3 |
+| 4x2 | 8 | 4/5 | 4 | 10 | 7 | 14,690 | 1.69 | 75 |
+| none | 0 | 5/5 | 4 | 9 | 6 | 17,083 | 4.25 | 17.7 |
+| none | 4 | 5/5 | 4 | 9 | 7 | 14,386 | 2.03 | 14.6 |
+| none | 8 | 4/5 | 4 | 10 | 7 | 13,516 | 1.46 | 77.8 |
+
+Medians over all five seeds. `T*` and "SAT calls" are over the solved ones.
+"total (s)" includes timeouts at their budget.
+
+* **The tone cap is what makes this hard.** A 4×2 cap changes nothing, since
+  optimal shots rarely need more. At 2×1, `T*` rises by two and the median
+  solve time by about 5×. At 1×1, `T*` rises further and only one instance
+  per row finishes within 180 s. A tighter cap leaves *fewer* shots per step,
+  but the plan gets longer and the refutation at `T* − 1` gets much harder.
+  This matches §4: the capped problem is the one with a hardness proof.
+* **Blocked sites make it easier.** They delete locations (smaller domains,
+  fewer clauses) and lengthen the median plan by at most one shot. Eight
+  obstacles on 32 sites cut the median time by 2–8×, with one slow outlier
+  per setting.
+
+### 5.4 Density: where the exact method stops
+
+| arch | atoms | solved | T* | T*−LB | clauses at T* | refute T*−1 (s) | solve T* (s) | total (s) | max total (s) |
+|---|---|---|---|---|---|---|---|---|---|
+| 2x2_s4 | 1 | 5/5 | 2 | 0 | 148 | – | 0.00272 | 0.00272 | 0.00527 |
+| 2x2_s4 | 2 | 5/5 | 4 | 2 | 1,419 | 0.00411 | 0.00621 | 0.0119 | 0.0134 |
+| 2x2_s4 | 3 | 5/5 | 5 | 3 | 2,523 | 0.0067 | 0.00794 | 0.0211 | 0.0367 |
+| 2x2_s4 | 4 | 5/5 | 6 | 3 | 3,852 | 0.0119 | 0.00848 | 0.0306 | 0.0349 |
+| 2x2_s4 | 5 | 5/5 | 6 | 4 | 4,349 | 0.0129 | 0.00954 | 0.0328 | 0.319 |
+| 2x2_s4 | 6 | 5/5 | 8 | 5 | 7,304 | 0.207 | 0.15 | 0.418 | 4.35 |
+| 2x2_s4 | 7 | 5/5 | 9 | 6 | 9,454 | 0.614 | 0.533 | 1.34 | 8.25 |
+| 2x2_s4 | 8 | 4/5 | 11 | 7.5 | 13,427 | 15.1 | 24.5 | 62.7 | 97.1 |
+| 2x2_s4 | 9 | 3/5 | 11 | 7 | 14,585 | 14.6 | 20.3 | 75.3 | 127 |
+| 2x2_s4 | 10 | 2/5 | 11 | 8 | 17,529 | 35.1 | 26.8 | 106 | 128 |
+| 2x2_s4 | 11 | 0/5 | – | – | 18,822 | 42.4 | – | 120 | 128 |
+| 2x2_s4 | 12 | 0/5 | – | – | 20,085 | 23.3 | – | 92.4 | 134 |
+| 4x2_s4 | 1 | 5/5 | 2 | 0 | 185 | – | 0.00276 | 0.00276 | 0.00339 |
+| 4x2_s4 | 2 | 5/5 | 4 | 2 | 1,818 | 0.00327 | 0.00542 | 0.0114 | 0.0115 |
+| 4x2_s4 | 3 | 5/5 | 6 | 3 | 5,862 | 0.0357 | 0.0202 | 0.0755 | 0.151 |
+| 4x2_s4 | 4 | 5/5 | 7 | 3 | 9,277 | 0.192 | 0.0317 | 0.283 | 0.605 |
+| 4x2_s4 | 5 | 5/5 | 8 | 5 | 12,841 | 0.437 | 0.0722 | 0.946 | 4.51 |
+| 4x2_s4 | 6 | 5/5 | 9 | 5 | 17,083 | 3.03 | 0.445 | 3.99 | 19.1 |
+| 4x2_s4 | 7 | 5/5 | 10 | 6 | 21,894 | 12.6 | 15.6 | 27.8 | 47.1 |
+| 4x2_s4 | 8 | 2/5 | 8.5 | 5 | 23,888 | 8.8 | 1.64 | 70 | 79.5 |
+| 4x2_s4 | 9 | 0/5 | – | – | 25,948 | 12 | – | 74.7 | 116 |
+| 4x2_s4 | 10 | 2/5 | 10 | 5.5 | 27,868 | 13.2 | 30 | 69.8 | 92.5 |
+| 4x2_s4 | 11 | 0/5 | – | – | 29,821 | 10.8 | – | 73.1 | 118 |
+| 4x2_s4 | 12 | 0/5 | – | – | 31,758 | 11.1 | – | 73 | 121 |
+| 4x2_s4 | 13 | 0/5 | – | – | 38,755 | 38.5 | – | 104 | 131 |
+| 4x2_s4 | 14 | 0/5 | – | – | 35,597 | 10.9 | – | 73 | 100 |
+| 4x2_s4 | 15 | 0/5 | – | – | 43,208 | 31.7 | – | 96.4 | 124 |
+| 4x2_s4 | 16 | 0/5 | – | – | 45,432 | 21.6 | – | 87.6 | 91.2 |
+
+"refute T*−1" is the last unsatisfiable call and "solve T*" the satisfiable
+one. Medians are over the solved instances for `T*`, `T*−LB` and those two
+columns, and over all instances for clauses and totals, with timeouts
+counted at their budget.
+
+* **The formula grows linearly; the effort does not.** Clauses grow about
+  linearly in the atom count (148 → 45 k), as §3 predicts. Solve time goes
+  from milliseconds to minutes over the same range.
+* **The wall is at about 7–8 atoms on both specs.** On the 16-site spec,
+  7 atoms (44% fill) solve in about a second and 8 atoms (50%) take about a
+  minute. Nothing solves within budget from 11 atoms on. On the 32-site spec,
+  7 atoms (22% fill) take about 30 s and from 8 atoms on it mostly times out.
+  At that point the formula has only 10–25 k clauses and `T* ≈ 10` on both.
+  So what limits the method is plan length together with atom count, not
+  fill fraction or formula size.
+* **Effort grows geometrically in the horizon.** Within one instance,
+  conflicts grow about 4× per extra shot as `T` approaches `T*`. For example,
+  one 7-atom instance on `4x2_s4` takes 142, 318, 1.2 k, 8.7 k, 37 k, 161 k
+  conflicts for `T = 4..9` (all unsatisfiable), then 226 k at `T* = 10`. Over
+  the 28 solved instances that needed more than a second, refutations take a
+  median 52% of the time (range 17–97%). So the last two horizons dominate,
+  whichever way they come out.
+* **`T* − LB` grows with density.** The distance bound is exact for one atom
+  and falls behind by 5–8 shots near the wall: congestion, not distance,
+  sets the plan length there. This is the regime in which explicit search
+  needs a good heuristic and SAT needs many refutations.
+
+### 5.5 Architecture size, and how far the heuristics are from optimal
+
+Quarter fill (`n = |V| / 4`) on every architecture, with the existing search
+strategies run on the same instances (`TargetSolver`, default options,
+20,000 expansions):
+
+| arch | \|V\| | \|Λ\| | K | atoms | solved | T* | clauses at T* | total (s) | entropy = T* (mean excess) | A* = T* | IDS = T* |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1x4_s3 | 12 | 48 | 10 | 3 | 5/5 | 5 | 2,292 | 0.0205 | 5/5 (+0) | 5/5 (+0) | 5/5 (+0) |
+| 2x2_s4 | 16 | 64 | 8 | 4 | 5/5 | 6 | 3,852 | 0.0331 | 2/5 (+0.6) | 5/5 (+0) | 3/5 (+0.4) |
+| 4x2_s2 | 16 | 64 | 8 | 4 | 5/5 | 6 | 3,831 | 0.0339 | 5/5 (+0) | 5/5 (+0) | 3/5 (+0.4) |
+| 1x4_s5 | 20 | 120 | 24 | 5 | 5/5 | 7 | 10,352 | 0.858 | 3/5 (+0.8) | 3/5 (+0.6) | 2/5 (+1.4) |
+| gemini_logical | 20 | 110 | 38 | 5 | 5/5 | 6 | 8,214 | 0.114 | 3/5 (+0.4) | 5/5 (+0) | 1/5 (+1) |
+| 1x4_s7 | 28 | 224 | 46 | 7 | 4/5 | 9 | 29,729 | 23.2 | 2/4 (+0.5) | 2/4 (+0.5) | 0/4 (+1) |
+| 4x2_s4 | 32 | 160 | 10 | 8 | 2/5 | 8.5 | 23,888 | 69.9 | 0/2 (+2) | 0/2 (+1) | 0/2 (+2.5) |
+| 1x2_s16 | 32 | 160 | 10 | 8 | 5/5 | 10 | 24,365 | 7.25 | 2/5 (+1.4) | 5/5 (+0) | 2/5 (+3.2) |
+| 1x4_s10 | 40 | 440 | 94 | 10 | 0/5 | – | 66,938 | 86.2 | – | – | – |
+| 1x8_s10 | 80 | 960 | 96 | 20 | 0/5 | – | 194,416 | 79.5 | – | – | – |
+| 4x2_s16 | 128 | 1024 | 22 | 32 | 0/5 | – | 291,606 | 103 | – | – | – |
+| gemini_physical | 160 | 1300 | 52 | 40 | 0/5 | – | 503,351 | 87.6 | – | – | – |
+
+The last three columns count instances where the strategy's plan has exactly
+`T*` shots, out of those SAT solved, with the mean excess in shots. Medians of
+plan length and time per strategy:
+
+| arch | LB | `T*` | entropy shots | A\* shots | IDS shots | entropy (s) | A\* (s) | IDS (s) | SAT (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `1x4_s3` | 3 | 5 | 5 | 5 | 5 | 0.0003 | 0.0001 | 0.0001 | 0.021 |
+| `2x2_s4` | 3 | 6 | 7 | 6 | 6 | 0.0003 | 0.0004 | 0.0001 | 0.033 |
+| `4x2_s2` | 3 | 6 | 6 | 6 | 6 | 0.0004 | 0.0004 | 0.0001 | 0.034 |
+| `1x4_s5` | 2 | 7 | 8 | 8 | 9 | 0.0005 | 0.0014 | 0.0001 | 0.86 |
+| `gemini_logical` | 2 | 6 | 7 | 6 | 7 | 0.0004 | 0.0024 | 0.0002 | 0.11 |
+| `1x4_s7` | 3 | 9 | 9 | 9 | 10 | 0.0007 | 0.0059 | 0.0002 | 23 |
+| `4x2_s4` | 4 | 8.5 | 12 | 10 | 14 | 0.0011 | 0.41 | 0.0008 | 70 |
+| `1x2_s16` | 4 | 10 | 11 | 10 | 13 | 0.0011 | 0.14 | 0.0005 | 7.2 |
+| `1x4_s10` | 3 | – | 14 | 12 | 14 | 0.0032 | 0.27 | 0.0007 | 86 |
+| `1x8_s10` | 4 | – | 25 | – | 27 | 0.023 | 2.8 | 0.0036 | 79 |
+| `4x2_s16` | 6 | – | 46 | – | 46 | 0.044 | 9.3 | 0.015 | 103 |
+| `gemini_physical` | 5 | – | 74 | – | 92 | 0.057 | 10 | 0.87 | 88 |
+
+(`–` under a strategy: no plan within its expansion budget; under `T*`: SAT
+timed out.)
+
+* **Reach.** At quarter fill the exact method proves optima up to about 30
+  sites (the `1x4_s7` and `4x2_s4` rows are partly solved). It times out
+  everywhere from 40 sites, including on the Gemini specs at the densities
+  the compiler sees. Neither formula size (≤ 0.5 M clauses even for Gemini
+  physical) nor encoding time is the limit; CDCL search is.
+* **The heuristics are near-optimal where it can be checked, but not
+  optimal.** A\* (non-exhaustive generator) matches `T*` most often, entropy
+  is usually within one shot, and IDS is the weakest. On `4x2_s4`, the spec
+  with genuinely 2-D rectangles, every strategy misses by 1–2.5 shots on the
+  solved instances. That is the setting where the per-shot choice is a
+  biclique problem (§4).
+* **On large specs the distance bound is useless.** On Gemini physical at 40
+  atoms the bound is 5 and entropy's plan is 74 shots. SAT cannot close a gap
+  that wide; telling how good the heuristic plans are there would need a
+  much stronger lower bound, not an exact solve.
+
+### 5.6 Ablation: does the encoding matter?
+
+Each pruning and redundancy choice of §2.4 switched off in turn, and two other
+solvers, on `2x2_s4` with 6 atoms and `4x2_s4` with 7 atoms (the largest size
+the 32-site spec solves reliably):
+
+| arch | variant | solved | vars at T* | clauses at T* | conflicts | conflicts × default (geo mean) | total (s) |
+|---|---|---|---|---|---|---|---|
+| 2x2_s4 | default | 5/5 | 2,147 | 7,304 | 17,076 | 1 | 0.972 |
+| 2x2_s4 | glucose4 | 5/5 | 2,147 | 7,304 | 19,718 | – | 0.739 |
+| 2x2_s4 | location_amo | 5/5 | 2,419 | 8,223 | 18,389 | 1.09 | 1.04 |
+| 2x2_s4 | minisat22 | 5/5 | 2,147 | 7,304 | 15,811 | – | 0.796 |
+| 2x2_s4 | no_distance_pruning | 5/5 | 2,928 | 10,315 | 20,237 | 1.04 | 0.997 |
+| 2x2_s4 | no_idle_order | 5/5 | 2,139 | 7,225 | 19,030 | 0.872 | 0.979 |
+| 2x2_s4 | no_tight_tones | 5/5 | 2,188 | 7,390 | 23,375 | 1.1 | 1.12 |
+| 4x2_s4 | default | 4/5 | 5,659 | 21,894 | 356,240 | 1 | 68.7 |
+| 4x2_s4 | glucose4 | 3/5 | 5,659 | 21,894 | 454,962 | – | 87.7 |
+| 4x2_s4 | location_amo | 4/5 | 6,569 | 24,712 | 370,977 | 0.971 | 60.2 |
+| 4x2_s4 | minisat22 | 3/5 | 4,886 | 18,704 | 80,540 | – | 54.1 |
+| 4x2_s4 | no_distance_pruning | 4/5 | 7,986 | 32,137 | 296,976 | 0.793 | 43.1 |
+| 4x2_s4 | no_idle_order | 5/5 | 5,649 | 21,775 | 369,872 | 0.864 | 51.2 |
+| 4x2_s4 | no_tight_tones | 4/5 | 5,728 | 22,047 | 343,357 | 0.878 | 50.5 |
+
+Conflict counts are deterministic, so the encoding variants are compared on
+conflicts, as a geometric mean over the instances both variants solved. They
+are not comparable across solvers, so the solver rows are compared on time.
+The "solved" counts near the 60 s limit move with machine load: the same
+default runs solved 5/5 in §5.4.
+
+* **The encoding details are second-order.** Dropping distance pruning grows
+  the formula by up to 47%, and adding the redundant per-location
+  at-most-one grows it by 13%. Yet no variant moves the conflict count by
+  more than about ±20%, and the direction is not consistent between the two
+  specs. CDCL learns what the pruning states. The pruning is still worth
+  keeping, because it makes the formula smaller to build and to read.
+* **The solver barely matters at this scale.** CaDiCaL, Glucose 4 and
+  MiniSat 2.2 land within each other's noise.
+
+This places the difficulty in the problem rather than in the encoding. Any
+real improvement has to come from stronger reasoning about it: a better
+lower bound than lane distance, symmetry between interchangeable atoms or
+shots, or decomposition (for example by zone or by time window). Tuning the
+clauses will not get there.
+
+---
+
+## 6. Validation
+
+* **Soundness.** Every plan the SAT solver returns is replayed through
+  `AtomStateData.validate_moves` with phantom atoms on blocked sites, plus the
+  B1–B3 checks (`replay.py`). The states the formula claims are compared with
+  the replayed ones, shot by shot.
+* **Exactness.** `oracle.py` runs a BFS whose successor relation is decided by
+  the Rust validator: every column × row product of every group, kept iff
+  `check_lanes` and `validate_moves` accept it. On 528 random instances (11
+  architectures; capacity none, 2×1 and 1×1; blocked sites; atoms without
+  targets; infeasible instances) the SAT optimum equals the BFS optimum every
+  time. The test suite keeps a seeded subset of these.
+* **The rectangle claim** (§1.1) is checked by power set on every group of up
+  to 12 lanes.
+* **Heuristic plans.** Plans from the entropy, A\* and IDS strategies are also
+  replayed and compared with `T*` (§5).
+
+---
+
+## 7. Extensions this formulation admits
+
+* **CZ placement goals.** Replace the unit goal clauses with "each CZ pair
+  sits on a pair of entangling partner sites and no two spectators do". That
+  adds `O(pairs × entangling pairs)` clauses and removes the target-side
+  distance pruning.
+* **Weighted duration.** Attach a weight to each `S[k,s]` (or to the longest
+  lane in the shot) and minimise with MaxSAT or pseudo-Boolean optimisation
+  instead of horizon deepening.
+* **Multi-group shots.** If S3 were relaxed for zone buses (see
+  `vacating_lane` in `ops/aod_grid.rs`), (6) becomes "at most one group per
+  AOD", and the rest is unchanged.
+* **Incremental solving.** Encode once at a maximal horizon and test "at most
+  `T`" by assuming `I[T]`. This trades the distance pruning (which depends on
+  `T`) for learned-clause reuse.
+
+---
+
+## 8. Running it
+
+```bash
+uv run pytest python/tests/benchmarks/test_sat_routing.py
+uv run python -m benchmarks.sat_routing.experiments density --out sat_results
+```
+
+```python
+from benchmarks.sat_routing.model import RoutingModel, RoutingInstance
+from benchmarks.sat_routing.solve import solve_optimal
+
+model = RoutingModel.from_json(arch_json)            # or .from_arch(native_spec)
+inst = RoutingInstance.from_addresses(model, initial, target, blocked)
+report = solve_optimal(inst, max_horizon=30, time_limit_s=60)
+report.optimum, report.plan.lane_addresses(model.lanes)
+```
+
+---
+
+## References
+
+* D. Kornhauser, G. Miller, P. Spirakis. *Coordinating pebble motion on
+  graphs, the diameter of permutation groups, and applications.* FOCS 1984.
+* O. Goldreich. *Finding the shortest move-sequence in the graph-generalized
+  15-puzzle is NP-hard.* Manuscript, 1984; reprinted in *Studies in
+  Complexity and Cryptography*, LNCS 6650, 2011.
+* D. Ratner, M. Warmuth. *The (n²−1)-puzzle and related relocation problems.*
+  Journal of Symbolic Computation 10, 1990.
+* R. Peeters. *The maximum edge biclique problem is NP-complete.* Discrete
+  Applied Mathematics 131, 2003.

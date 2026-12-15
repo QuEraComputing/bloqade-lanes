@@ -189,6 +189,27 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         "final_variables": report.horizons[-1].variables if report.horizons else "",
         "final_clauses": report.horizons[-1].clauses if report.horizons else "",
     }
+    if report.plan is not None and report.plan.shots:
+        shots = report.plan.shots
+        row.update(
+            movers_per_shot=round(sum(sh.movers for sh in shots) / len(shots), 3),
+            parallel_shots=round(sum(sh.movers > 1 for sh in shots) / len(shots), 3),
+            rect_2d_shots=round(
+                sum(len(sh.cols) > 1 and len(sh.rows) > 1 for sh in shots) / len(shots),
+                3,
+            ),
+            conveyor_shots=round(
+                sum(
+                    any(
+                        model.lanes[li].dst in set(report.plan.states[t].values())
+                        for li in sh.lanes
+                    )
+                    for t, sh in enumerate(shots)
+                )
+                / len(shots),
+                3,
+            ),
+        )
     if job.heuristics:
         row.update(_heuristic_rows(inst))
     if job.bfs:
@@ -234,7 +255,7 @@ def ablation_jobs(seeds: int) -> Iterator[Job]:
         "no_idle_order": EncodingOptions(idle_at_end=False),
         "location_amo": EncodingOptions(location_amo=True),
     }
-    for arch, atoms in (("2x2_s4", 6), ("4x2_s4", 8)):
+    for arch, atoms in (("2x2_s4", 6), ("4x2_s4", 7)):
         for name, options in variants.items():
             for seed in range(seeds):
                 yield Job("ablation", arch, atoms, seed, options=options, variant=name)
@@ -272,7 +293,7 @@ def _write(path: Path, rows: list[dict[str, Any]]) -> None:
     for row in rows:
         fields.extend(k for k in row if k not in fields)
     with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=fields)
+        writer = csv.DictWriter(fh, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 

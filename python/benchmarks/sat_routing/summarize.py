@@ -129,11 +129,12 @@ def constraints(out: Path) -> str:
 
 
 def ablation(out: Path) -> str:
+    """Encoding variants compare conflicts (deterministic); solvers compare time."""
     rows = _load(out / "ablation_instances.csv")
     base = {
         (r["arch"], r["seed"]): _f(r["total_conflicts"])
         for r in rows
-        if r["variant"] == "default"
+        if r["variant"] == "default" and r["status"] == "optimal"
     }
     body = []
     for (arch, variant), rs in _group(
@@ -143,7 +144,7 @@ def ablation(out: Path) -> str:
         for r in rs:
             b = base.get((r["arch"], r["seed"]))
             v = _f(r["total_conflicts"])
-            if b and v and r["status"] == "optimal":
+            if b and v and r["status"] == "optimal" and r["solver"] == "cadical195":
                 ratios.append(math.log(v / b))
         geo = math.exp(statistics.mean(ratios)) if ratios else None
         body.append(
@@ -153,8 +154,9 @@ def ablation(out: Path) -> str:
                 _solved(rs),
                 _fmt(_med(_f(r["final_variables"]) for r in rs)),
                 _fmt(_med(_f(r["final_clauses"]) for r in rs)),
-                _fmt(_med(_f(r["total_solve_s"]) for r in rs)),
+                _fmt(_med(_f(r["total_conflicts"]) for r in rs)),
                 _fmt(geo),
+                _fmt(_med(_f(r["total_solve_s"]) for r in rs)),
             ]
         )
     return _table(
@@ -164,8 +166,9 @@ def ablation(out: Path) -> str:
             "solved",
             "vars at T*",
             "clauses at T*",
+            "conflicts",
+            "conflicts × default (geo mean)",
             "total (s)",
-            "× default (geo mean)",
         ],
         body,
     )
@@ -205,8 +208,8 @@ def archs(out: Path) -> str:
     return _table(
         [
             "arch",
-            "|V|",
-            "|Λ|",
+            "\\|V\\|",
+            "\\|Λ\\|",
             "K",
             "atoms",
             "solved",
