@@ -31,6 +31,7 @@ from bloqade.lanes.rewrite.resolve_code_blocks import (
     strip_code_blocks,
 )
 from bloqade.lanes.rewrite.steane_transversal import (
+    RewriteSteaneStarRAxisConvention,
     RewriteSteaneTransversalCliffordAdjoints,
 )
 from bloqade.lanes.utils import raise_if_statements_outside_dialect_group
@@ -74,7 +75,8 @@ class NativeToPlaceBase:
 
     * ``_post_unroll_validation(out)`` — called after ``AggressiveUnroll``,
       before ``ScfToCfRule``.  Default is a no-op.  Physical subclass runs
-      ``PhysicalTerminalMeasurementValidation``.
+      ``PhysicalTerminalMeasurementValidation`` and
+      ``FlatKernelNoCloningValidation``.
 
     * ``_lower_qubits(out)`` — called after the optional address/duplicate
       validation block.  Must be overridden: raises ``NotImplementedError``.
@@ -264,8 +266,15 @@ class PhysicalNativeToPlace(NativeToPlaceBase):
         self._validate_code_blocks(out, no_raise)
         if no_raise:
             return
+        # No-cloning runs here, on the flat native IR, rather than on the
+        # source kernel as LogicalNativeToPlace does: the upstream pass only
+        # sees gates in a flat kernel, and a plain @squin.kernel keeps every
+        # gate behind a stdlib invoke until AggressiveUnroll. It covers native
+        # R/Rz/CZ through the impls bloqade-circuit registers for them
+        # (QuEraComputing/bloqade-circuit#926), plus the squin statements that
+        # survive SquinToNative, i.e. noise channels.
         suite = ValidationSuite(
-            [FlatKernelNoCloningValidation, PhysicalTerminalMeasurementValidation]
+            [PhysicalTerminalMeasurementValidation, FlatKernelNoCloningValidation]
         )
         suite.validate(out).raise_if_invalid()
 
@@ -352,6 +361,10 @@ class LogicalNativeToPlace(NativeToPlaceBase):
             # leaves logical CY as Zbar(control) . CY
             # (QuEraComputing/bloqade-internal#404).
             rules.append(rewrite.Walk(RewriteSteaneTransversalCliffordAdjoints()))
+            # StarR's axis is logical; EliminateRz shifts it in the physical
+            # frame convention the line above establishes. Negating it here
+            # puts it in that convention (see the rule's docstring).
+            rules.append(rewrite.Walk(RewriteSteaneStarRAxisConvention()))
         return rules
 
     def _post_unroll_rules(self, no_raise: bool) -> list[RewriteRule]:

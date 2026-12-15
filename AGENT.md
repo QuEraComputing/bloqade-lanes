@@ -33,6 +33,25 @@ For Python extension only:
 just develop-python
 ```
 
+### Supporting the 3.11 floor
+
+`requires-python` is `>= 3.11` (kirin-toolchain 0.23 dropped 3.10), but
+`.python-version` pins 3.12, so most local work never touches the floor. Two
+settings keep it honest:
+
+- **Ruff** targets `py311`, so its autofixes cannot "modernize" code into
+  3.12+-only constructs.
+- **Pyright** is pinned to `pythonVersion = "3.11"`. Without it, a 3.12-only
+  symbol reintroduced behind `if TYPE_CHECKING` (`typing.override`) would pass
+  lint *and* the 3.11 test job, since it is never imported at runtime.
+
+The lockfile still forks at 3.12: the 3.11 job resolves a few packages one
+release older (currently scipy and `deprecated`, plus the transitive networkx
+and contourpy). Unlike the old 3.10 fork, this doesn't follow the floors in
+`dependencies`. Only `deprecated` (on 3.11) and the capped `kahip`
+(everywhere) resolve to theirs, so the numpy, scipy, rustworkx and
+typing-extensions floors go untested.
+
 ## Common Commands
 
 All tasks use `just` (rust-just):
@@ -42,7 +61,6 @@ All tasks use `just` (rust-just):
 just coverage          # Run Python tests with coverage + generate XML report
 just coverage-run      # Run Python tests only
 just coverage-html     # Generate HTML coverage report
-just demo              # Run all demo scripts
 just doc               # Build and open documentation site in browser
 just doc-all           # Build documentation site (book + Rust API)
 just doc-book          # Build mdBook only
@@ -71,6 +89,7 @@ just build-cli         # Build CLI in release mode
 just stage-clib        # Stage CLI + C lib for wheel packaging
 just build-wheel       # Build Python wheel with bundled CLI + C lib
 just develop           # Dev install with bundled CLI + C lib
+just set-version <ver> # Set the version in pyproject.toml, Cargo.toml, uv.lock (see Releases)
 ```
 
 Direct test run: `uv run coverage run -m pytest python/tests`
@@ -240,7 +259,7 @@ The CI lint pipeline runs:
 ### Python
 - **isort** (profile=black, src_paths=python/bloqade)
 - **black** (line-length=88)
-- **ruff** (target=py312)
+- **ruff** (target=py311)
 - **pyright** (on python/)
 
 ### Rust
@@ -386,8 +405,27 @@ Breaking changes map to SemVer MAJOR.
 - The title is the source of truth for automation: the PR labeler derives `category:` labels from its `type` prefix, and those labels drive the generated release-notes sections. A non-conforming title gets no label and falls into "Other Changes."
 - Examples: `feat(bytecode): add SWAP instruction encoding`, `fix(python): correct exception mapping`, `perf(search): speed up entropy driver`.
 
+### Releases
+
+The version lives in three files that must move together: `pyproject.toml` (the source of truth, what PyPI publishes), `Cargo.toml` `[workspace.package]`, and the root entry of `uv.lock` (CI's `uv sync --locked` rejects a stale one). Change them through `scripts/next_version.py` (both paths below do) rather than by hand: the 0.13 cut edited them separately and missed `Cargo.toml` at first.
+
+Patch releases are automated:
+
+- Add the `release-patch` label to a PR into a `release-X-Y` branch before merging it. On merge, `.github/workflows/release-tag.yml` bumps the patch version in all three files, pushes the commit and a `vX.Y.Z` tag, and the tag starts `release.yml`.
+- Label the release-branch PR itself. `backport.yml` deliberately does not copy `release-patch` from a `main` PR onto its backports, so whether a backport ships is decided by whoever merges it, after seeing it apply. Backport PRs only mention the label on branches that carry `release-tag.yml`.
+- Merging without the label releases nothing; unlabelled backports ship with the next labelled one. To release what is already merged, dispatch `release-tag.yml` on the release branch (it has a `dry_run` input).
+- A labelled PR from a fork cannot release, because GitHub gives fork runs no secrets. Its run stops with an error, and `release-fork-report.yml` opens an issue with the dispatch steps.
+
+Minor releases stay manual. To cut 0.14, for example:
+
+1. Branch `release-0-14` from `main`. It inherits `release-tag.yml` and the script, so patch releases work there from the start.
+2. On it, run `just set-version 0.14.0`, then commit (`chore: release 0.14.0`) and push.
+3. Push the `v0.14.0` tag by hand; that starts `release.yml`. Until it exists, the workflow refuses to release from the line (as it does a branch still reading `-dev`) rather than cut `0.14.1` and skip `0.14.0`, so a labelled merge before this step fails with an issue.
+4. On `main`, run `just set-version 0.15.0-dev` in a PR (`chore: start 0.15.0-dev development`).
+5. Create the `backport v0.14` label, which is what `backport.yml` matches, and point the backport line below at it and at `release-0-14`.
+
 ### Pull Request Labels
 
 - Tag PRs with the `category: breaking change` label when they contain breaking changes. A Conventional Commit title (`feat!:` / `fix!:` or a `BREAKING CHANGE` footer) applies this label automatically via the PR labeler workflow.
 - The PR labeler mirrors a Conventional Commit title prefix into the matching `category:` label (`feat:` → `category: feature`, `fix:` → `category: bug`, `perf:` → `performance: optimization`, `docs:` → `category: documentation`, `deps` scope → `category: dependencies`, `ci:`/`build:`/`chore:` → `devops: core`). These labels drive the release-notes sections defined in `.github/release.yml`; add them by hand when a title doesn't follow the convention.
-- Tag non-breaking PRs with the appropriate `status: backport` label for cherry-picking into the current release branch (`release-0-11`).
+- To backport a non-breaking PR to the current release branch (`release-0-14`), add the `backport v0.14` label before merging. `backport.yml` runs on the push to `main`, reads the labels then, and opens a cherry-pick PR for each `backport vX.Y` label; a label added after the merge does nothing. The older `status: backport …` labels trigger nothing.

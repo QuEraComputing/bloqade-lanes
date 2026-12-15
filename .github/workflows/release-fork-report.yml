@@ -1,0 +1,139 @@
+name: Report a release blocked by a fork
+
+# release-tag.yml cannot release a PR merged from a fork. GitHub gives that
+# run no secrets and a read-only GITHUB_TOKEN, so it stops with an error and
+# has nowhere to report it but its own log. This workflow runs after that run
+# fails, in this repository's context with a write token, and opens the issue
+# (and the PR comment) the run could not, with the steps to release by hand.
+#
+# A write token next to fork activity is safe here because nothing from the
+# fork runs: this checks out no code, reads the run and the PR through the
+# API, and uses the fork's branch name only as an API query, never in a
+# script or in the issue text.
+#
+# GitHub only starts workflow_run from this file's copy on the default
+# branch, so once it is on main it covers every release branch. A copy that
+# backports onto a release branch is inert.
+
+on:
+  workflow_run:
+    workflows: ["Tag a patch release"]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    # Every PR closed anywhere starts a release-tag.yml run, so this fires
+    # often and nearly always skips. Only a fork's failed run gets past it, and
+    # in that run the fork stop is the first step that can fail. A deleted
+    # fork leaves head_repository null, which still compares unequal.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name != github.repository
+    permissions:
+      issues: write # opens the issue
+      # Commenting on a PR goes through the issues endpoint but is gated on
+      # pull-requests (see release-tag.yml). Also covers listing the PRs.
+      pull-requests: write
+    steps:
+      - name: Open an issue with the next steps
+        uses: actions/github-script@v9
+        env:
+          RELEASE_LABEL: ${{ vars.RELEASE_LABEL || 'release-patch' }}
+        with:
+          script: |
+            const run = context.payload.workflow_run;
+            const { owner, repo } = context.repo;
+            const label = process.env.RELEASE_LABEL;
+            const server = process.env.GITHUB_SERVER_URL;
+
+            // Fork PRs leave run.pull_requests empty, so find the PR by its
+            // head instead. The run's head_sha is the PR's head commit; the
+            // merge commit is accepted too, in case a closed event ever
+            // reports that one.
+            let pr = null;
+            const fork = run.head_repository;
+            if (fork && fork.owner) {
+              const closed = await github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: 'closed',
+                head: `${fork.owner.login}:${run.head_branch}`,
+                per_page: 100,
+              });
+              pr = closed.find(p => p.merged_at &&
+                (p.head.sha === run.head_sha || p.merge_commit_sha === run.head_sha)) ?? null;
+            }
+
+            // Without the PR the steps still hold; the branch is just unnamed.
+            const branch = pr ? pr.base.ref : 'release-X-Y';
+            const title = pr
+              ? `Release not cut for #${pr.number}: merged from a fork`
+              : 'Release not cut: a PR merged from a fork';
+            const workflowUrl = `${server}/${owner}/${repo}/actions/workflows/release-tag.yml`;
+            const dispatch = `gh workflow run release-tag.yml --repo ${owner}/${repo} --ref ${branch}`;
+
+            const body = [
+              pr
+                ? `#${pr.number} was merged into \`${branch}\` with the \`${label}\` label, but no release was cut.`
+                : `A PR from a fork was merged into a release branch with the \`${label}\` label, but no release was cut. The PR could not be identified from the run; its log names the branch.`,
+              '',
+              'The PR came from a fork. GitHub gives a `pull_request` run from a fork no secrets and a read-only token, even after the PR merges, so the release workflow could not get the app token it pushes the tag with. It stopped before changing anything.',
+              '',
+              `Nothing is lost: the merge is on \`${branch}\`, and the next labelled merge into it releases this PR as well. To release it now instead:`,
+              '',
+              '1. Do a dry run. It computes the version and logs the diff, but pushes nothing:',
+              '',
+              '   ```bash',
+              `   ${dispatch} -f dry_run=true`,
+              '   ```',
+              '',
+              `   Or open [Tag a patch release](${workflowUrl}), choose **Run workflow**, pick \`${branch}\`, and tick the dry-run box.`,
+              '2. If the version in that run\'s log is right, release it:',
+              '',
+              '   ```bash',
+              `   ${dispatch}`,
+              '   ```',
+              '3. Close this issue once the new tag\'s release workflow has published.',
+              '',
+              `Failed run: ${run.html_url}`,
+            ].join('\n');
+
+            // Dedup by title, as release-tag.yml's reporter does: re-running
+            // the failed run fires this again.
+            const existing = await github.rest.issues.listForRepo({
+              owner,
+              repo,
+              state: 'open',
+              labels: 'category: bug',
+              per_page: 100,
+            });
+            const match = existing.data.find(i => i.title === title);
+            if (match) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: match.number,
+                body: `Failed again: ${run.html_url}`,
+              });
+              return;
+            }
+
+            const issue = await github.rest.issues.create({
+              owner,
+              repo,
+              title,
+              body,
+              labels: ['category: bug', 'A-Lane'],
+            });
+            if (pr) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pr.number,
+                body: `No release was cut from this merge, because the PR came from a fork. #${issue.data.number} has the steps to release it.`,
+              });
+            }

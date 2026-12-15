@@ -55,8 +55,9 @@ class PhysicalPipeline:
     """Compile a physical squin kernel to the move dialect.
 
     Qubits are lowered to place.NewPinnedQubit; no logical initialization
-    sequence is inserted.  Validates that the kernel has exactly one terminal
-    measure covering all allocated qubits (post-unroll).
+    sequence is inserted.  Validates (post-unroll) that the kernel has exactly
+    one terminal measure covering all allocated qubits, and that no statement
+    the no-cloning analysis covers names the same qubit twice.
 
     ``arch_spec`` is the single source of truth: when ``layout_heuristic`` or
     ``placement_strategy`` are ``None`` (the default), they are constructed in
@@ -147,6 +148,12 @@ class LogicalPipeline:
     ``emit`` using ``self.arch_spec``, guaranteeing consistency.  Pass explicit
     instances only when you need a fully custom heuristic or strategy; in that
     case the caller is responsible for arch-spec consistency.
+
+    For exhaustive Gemini Logical initial placement, opt in with
+    ``LogicalPipeline(layout_heuristic=LogicalLayoutHeuristicMinMoveTime())``.
+    This minimizes a greedy estimate of transport time, including pickup/drop
+    and palindrome returns, using minimum-time paths and legal parallel batches;
+    it may take substantially longer than the default greedy layout.
     """
 
     arch_spec: ArchSpec = field(default_factory=get_logical_arch_spec)
