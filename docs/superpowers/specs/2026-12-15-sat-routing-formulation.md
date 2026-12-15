@@ -199,6 +199,38 @@ must stay instead, (13) forbids `s0 → s1` outright. The plan then detours
 through word 1 or shuffles that atom out and back, and the optimum rises from
 2 to 4 (`test_a_parked_atom_forces_a_longer_route`).
 
+### 2.6 Placement and routing together: the CZ-pair goal
+
+For a CZ stage the router does not need a fixed target for each atom. Each CZ
+pair must end in *some* entangling slot: for an entangling word pair
+`(w_a, w_b)` of a zone and a site `s`, the two locations `(zone, w_a, s)` and
+`(zone, w_b, s)`, in either order. Choosing the slot is placement, so solving
+with this goal does placement and routing at once. The goal is the one the
+Rust search uses (`EntanglingConstraintGoal`), including its spectator rule:
+two atoms in no pair may not end in one slot, an accidental CZ.
+
+`RoutingInstance(pairs=...)` replaces the goal clauses at `t = T`:
+
+| # | Family | Clauses |
+|---|---|---|
+| 15 | `pair_goal` | `Y[p,σ,o] → A[a, x, T]`, `Y[p,σ,o] → A[b, y, T]` for pair `p = (a, b)`, slot `σ = {x, y}` and order `o`; then `∨_{σ,o} Y[p,σ,o]` |
+| 16 | `spectator` | `A[q, u, T] → SO[u]` for each spectator `q`; `¬SO[u] ∨ ¬SO[v]` for each slot `{u, v}` |
+
+Pairs cannot share a slot, because locations hold one atom each. Pruning stays
+exact:
+
+* **Pair-aware final domains.** Atom `a` of pair `(a, b)` may end at `x` only
+  if some slot `{x, y}` has `d(a, x) ≤ T` and `d(b, y) ≤ T`. Its target-side
+  distance is the distance to that set.
+* **Lower bound.** Start the horizon search at
+  `max over pairs of min over slots and orders of max(d(a, x), d(b, y))`.
+
+Fixed targets, pairs and free atoms can be mixed in one instance. Against the
+BFS oracle (successors decided by `validate_moves`, goal checked with
+`ArchSpec.get_cz_partner`), the optimum agreed on all 210 random instances
+across 7 architectures. Those included spectators, blocked sites, a 2×1 cap
+and stages where no slot is reachable.
+
 ---
 
 ## 3. Encoding size
@@ -722,6 +754,46 @@ structure. For CZ staging the routes are a word-bus crossing followed by
 site-bit flips, and the flips commute, so the scheduling side is far more
 constrained than general shortest common supersequence.
 
+### 5.8 Placement and routing together on Gemini
+
+The CZ-staging stages of §5.7, re-solved with the placement left free (§2.6):
+the same starts and pairs, but any slot and either order. `cz_free_half`
+pairs half the atoms and leaves the rest as spectators. Three seeds, 60 s per
+SAT call, 120 s per stage. Each existing placement strategy routes the same
+stage with the entropy search and 20,000 expansions.
+
+| kind | atoms | pairs | SAT solved | LB | `T*` free slot | `T*` fixed slot | LooseGoal | SingleHeuristic | NoHome |
+|---|---:|---:|---|---|---|---|---|---|---|
+| all paired | 4 | 2 | 3/3 | 2, 2, 3 | 3, 4, 4 | 4, 5, 5 | 4, 5, 5 | 4, 5, 5 | 3, 4, 5 |
+| all paired | 8 | 4 | 1/3 | 3, 2, 3 | –, 6, – | 8, 8, 9 | 9, 7, 10 | 9, 8, 10 | 10, 7, 9 |
+| all paired | 16 | 8 | 0/3 | 3, 2, 3 | – | – | 15, 13, 14 | 16, 14, 15 | 16, 11, 14 |
+| all paired | 32 | 16 | 0/3 | 3, 3, 3 | – | – | 29, 28, 25 | 30, 30, 31 | 32, 27, 27 |
+| half paired | 8 | 2 | 3/3 | 2, 2, 3 | 3, 4, 4 | | 4, 5, 5 | 4, 5, 5 | 3, 4, 5 |
+| half paired | 12 | 3 | 3/3 | 3, 2, 3 | 6, 4, 6 | | 7, 5, 7 | 7, 6, 7 | 8, 5, 7 |
+| half paired | 16 | 4 | 1/3 | 3, 2, 3 | –, 6, – | | 9, 7, 10 | 9, 8, 10 | 10, 7, 9 |
+| half paired | 24 | 6 | 1/3 | 3, 2, 3 | –, 6, – | | 14, 10, 12 | 15, 10, 12 | 13, 8, 12 |
+
+* **Choosing the slot is worth shots.** Wherever both are known, the free
+  optimum is below the fixed-slot optimum: by one shot at two pairs, and by two
+  (8 → 6) on the four-pair stage solved.
+* **The placement heuristics are close but not optimal.** On the 15 stages SAT
+  solved, NoHome is optimal on 7 (mean excess 0.67 shots, worst +2), LooseGoal
+  on 3 (mean +1, worst +4) and SingleHeuristic on 3 (mean +1.2, worst +4). On
+  the six-pair stage solved (`T* = 6`), LooseGoal needs 10 and NoHome 8. Every
+  heuristic plan passed replay, including the spectator rule.
+* **Exact reach is about three to four pairs per stage.** The number of pairs,
+  not of spectators, sets the cost. Four pairs solved once in three trials both
+  with and without spectators, and three pairs every time. A free goal is
+  harder than a fixed one with the same atoms (eight atoms: fixed solved 3/3,
+  free 1/3). The goal admits many more end states and the distance bound is
+  lower, so there is more to refute.
+
+This sets the size of the segments the exact solver can take. A stage
+of up to about three pairs, with any number of spectators, solves optimally on
+Gemini in seconds. That is small enough to use the SAT as an exact
+sub-solver: for example on batches of pairs within a CZ layer, or to certify
+and repair the heuristic's placement for a few pairs at a time.
+
 ---
 
 ## 6. Validation
@@ -745,10 +817,7 @@ constrained than general shortest common supersequence.
 
 ## 7. Extensions this formulation admits
 
-* **CZ placement goals.** Replace the unit goal clauses with "each CZ pair
-  sits on a pair of entangling partner sites and no two spectators do". That
-  adds `O(pairs × entangling pairs)` clauses and removes the target-side
-  distance pruning.
+* **CZ placement goals.** Implemented in §2.6.
 * **Weighted duration.** Attach a weight to each `S[k,s]` (or to the longest
   lane in the shot) and minimise with MaxSAT or pseudo-Boolean optimisation
   instead of horizon deepening.

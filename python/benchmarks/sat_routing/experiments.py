@@ -109,6 +109,62 @@ def make_cz_staging_instance(
     return RoutingInstance(model, initial, target)
 
 
+def make_cz_placement_instance(
+    model: RoutingModel, atoms: int, seed: int, paired: int | None = None
+) -> RoutingInstance:
+    """The CZ-staging start and pairs, with the placement left free.
+
+    ``paired`` atoms (default: all) form consecutive pairs; the rest are
+    spectators. Each pair may end in any slot, in either order.
+    """
+    base = make_cz_staging_instance(model, atoms, seed)
+    paired = atoms if paired is None else paired
+    pairs = tuple((q, q + 1) for q in range(0, paired, 2))
+    return RoutingInstance(model, dict(base.initial), {}, base.blocked, pairs)
+
+
+def _placement_rows(inst: RoutingInstance) -> dict[str, Any]:
+    """Shots and time of the existing CZ placement strategies on the same stage."""
+    from bloqade.lanes.bytecode._native import (
+        LooseGoalCzPlacement,
+        MoveSearch,
+        NoHomeCzPlacement,
+        SearchEngine,
+        SingleHeuristicCzPlacement,
+        SolveStatus,
+        TargetSolver,
+    )
+
+    from .replay import PlanError
+
+    model = inst.model
+    engine = SearchEngine.from_arch_spec(model.arch)
+    initial = {q: model.locations[v] for q, v in inst.initial.items()}
+    blocked = [model.locations[v] for v in sorted(inst.blocked)]
+    pairs = list(inst.pairs)
+    placements: dict[str, Any] = {
+        "loose_goal": LooseGoalCzPlacement(engine, MoveSearch.entropy()),
+        "single_heuristic": SingleHeuristicCzPlacement(
+            TargetSolver(engine, MoveSearch.entropy())
+        ),
+        "nohome": NoHomeCzPlacement(engine, MoveSearch.entropy()),
+    }
+    out: dict[str, Any] = {}
+    for name, placement in placements.items():
+        t0 = time.perf_counter()
+        result = placement.place(initial, pairs, blocked, max_expansions=20_000).result
+        out[f"{name}_s"] = round(time.perf_counter() - t0, 4)
+        shots: Any = ""
+        if result.status == SolveStatus.SOLVED:
+            try:
+                replay(inst, result.move_layers)
+                shots = len(result.move_layers)
+            except PlanError:
+                shots = "invalid"
+        out[f"{name}_shots"] = shots
+    return out
+
+
 def _heuristic_rows(inst: RoutingInstance) -> dict[str, Any]:
     """Shots and time of the existing search strategies on the same instance."""
     from bloqade.lanes.bytecode._native import (
@@ -147,6 +203,12 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     model = RoutingModel.from_json(ARCHS[job.arch].read_text(), job.capacity)
     if job.kind == "cz_staging":
         inst = make_cz_staging_instance(model, job.atoms, job.seed)
+    elif job.kind == "cz_free":
+        inst = make_cz_placement_instance(model, job.atoms, job.seed)
+    elif job.kind == "cz_free_half":
+        inst = make_cz_placement_instance(
+            model, job.atoms, job.seed, paired=2 * (job.atoms // 4)
+        )
     else:
         inst = make_instance(model, job.atoms, job.blocked, job.seed)
     t0 = time.perf_counter()
@@ -239,7 +301,7 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             ),
         )
     if job.heuristics:
-        row.update(_heuristic_rows(inst))
+        row.update(_placement_rows(inst) if inst.pairs else _heuristic_rows(inst))
     if job.bfs:
         t1 = time.perf_counter()
         oracle = bfs_optimum(
@@ -323,6 +385,22 @@ def gemini_jobs(seeds: int) -> Iterator[Job]:
                 )
 
 
+def gemini_placement_jobs(seeds: int) -> Iterator[Job]:
+    """Joint placement and routing on the Gemini physical spec."""
+    for kind in ("cz_free", "cz_free_half"):
+        for atoms in (4, 8, 12, 16, 24, 32):
+            for seed in range(seeds):
+                yield Job(
+                    "gemini_placement",
+                    "gemini_physical",
+                    atoms,
+                    seed,
+                    kind=kind,
+                    heuristics=True,
+                    budget_s=120.0,
+                )
+
+
 STUDIES: dict[str, Callable[[int], Iterable[Job]]] = {
     "density": density_jobs,
     "constraints": constraint_jobs,
@@ -330,6 +408,7 @@ STUDIES: dict[str, Callable[[int], Iterable[Job]]] = {
     "archs": arch_jobs,
     "explicit": explicit_jobs,
     "gemini": gemini_jobs,
+    "gemini_placement": gemini_placement_jobs,
 }
 
 

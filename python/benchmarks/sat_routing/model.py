@@ -144,6 +144,12 @@ class RoutingModel:
     """AOD tone limit ``(columns, rows)`` per shot; ``None`` is unlimited."""
     out_lanes: tuple[tuple[int, ...], ...] = field(repr=False)
     in_lanes: tuple[tuple[int, ...], ...] = field(repr=False)
+    slots: tuple[tuple[int, int], ...] = field(default=(), repr=False)
+    """Entangling slots: for every entangling word pair ``(w_a, w_b)`` of a zone
+    and every site ``s``, the locations ``(zone, w_a, s)`` and ``(zone, w_b, s)``.
+    A CZ pair is placed when its two atoms fill one slot, in either order."""
+    partner_of: Mapping[int, int] = field(default_factory=dict, repr=False)
+    """Location -> the other location of its slot."""
 
     @classmethod
     def from_arch(
@@ -235,6 +241,15 @@ class RoutingModel:
             out_lanes[lane.src].append(lane.index)
             in_lanes[lane.dst].append(lane.index)
 
+        slots: list[tuple[int, int]] = []
+        for zone_id, zone in enumerate(arch.zones):
+            for w_a, w_b in zone.entangling_pairs:
+                for site in range(arch.sites_per_word):
+                    a = location_index[LocationAddress(zone_id, w_a, site).encode()]
+                    b = location_index[LocationAddress(zone_id, w_b, site).encode()]
+                    slots.append((a, b))
+        partner_of = {a: b for a, b in slots} | {b: a for a, b in slots}
+
         if capacity is None:
             capacity = arch.aod_capacity
         return cls(
@@ -247,6 +262,8 @@ class RoutingModel:
             capacity=capacity,
             out_lanes=tuple(tuple(x) for x in out_lanes),
             in_lanes=tuple(tuple(x) for x in in_lanes),
+            slots=tuple(slots),
+            partner_of=partner_of,
         )
 
     @classmethod
@@ -283,6 +300,27 @@ class RoutingModel:
                     queue.append(w)
         return dist
 
+    def distances_to_set(
+        self, targets: Iterable[int], blocked: frozenset[int]
+    ) -> list[int | None]:
+        """Lane-graph distance from every location to the nearest of ``targets``."""
+        dist: list[int | None] = [None] * len(self.locations)
+        queue: deque[int] = deque()
+        for t in targets:
+            if dist[t] is None:
+                dist[t] = 0
+                queue.append(t)
+        while queue:
+            v = queue.popleft()
+            step = dist[v]
+            assert step is not None
+            for li in self.in_lanes[v]:
+                w = self.lanes[li].src
+                if dist[w] is None and w not in blocked:
+                    dist[w] = step + 1
+                    queue.append(w)
+        return dist
+
     def summary(self) -> dict[str, int]:
         """Size parameters that drive the encoding size."""
         return {
@@ -297,18 +335,23 @@ class RoutingModel:
 
 @dataclass(frozen=True)
 class RoutingInstance:
-    """A fixed-target routing problem: move every atom to its target.
+    """A routing problem, with a fixed or a placement goal.
 
-    ``initial`` maps every atom to its start location. ``target`` maps a
-    subset of them to where they must end; atoms without a target may end
-    anywhere. ``blocked`` locations hold immovable obstacles: never a lane
-    source (B1) and never a landing site (D2). All maps use location indices.
+    ``initial`` maps every atom to its start location. ``target`` maps some
+    atoms to where they must end. ``pairs`` lists CZ pairs: each pair must end
+    filling one entangling slot of the model, in either order (the slot is
+    part of the answer, so this is placement and routing at once). Atoms in no
+    pair and with no target are free; when ``pairs`` is non-empty, no two such
+    *spectators* may end in one slot, since that would be an accidental CZ.
+    ``blocked`` locations hold immovable obstacles: never a lane source (B1)
+    and never a landing site (D2). All maps use location indices.
     """
 
     model: RoutingModel
     initial: Mapping[int, int]
     target: Mapping[int, int]
     blocked: frozenset[int] = frozenset()
+    pairs: tuple[tuple[int, int], ...] = ()
 
     def __post_init__(self) -> None:
         if len(set(self.initial.values())) != len(self.initial):
@@ -321,6 +364,15 @@ class RoutingInstance:
             raise ValueError("an atom starts on a blocked location")
         if self.blocked & set(self.target.values()):
             raise ValueError("an atom targets a blocked location")
+        in_pairs = [q for pair in self.pairs for q in pair]
+        if len(set(in_pairs)) != len(in_pairs):
+            raise ValueError("an atom is in two pairs, or paired with itself")
+        if not set(in_pairs) <= set(self.initial):
+            raise ValueError("a pair names an atom with no initial location")
+        if set(in_pairs) & set(self.target):
+            raise ValueError("a paired atom also has a fixed target")
+        if self.pairs and not self.model.slots:
+            raise ValueError("the architecture has no entangling slots")
 
     @classmethod
     def from_addresses(
@@ -329,24 +381,97 @@ class RoutingInstance:
         initial: Mapping[int, LocationAddress],
         target: Mapping[int, LocationAddress],
         blocked: Iterable[LocationAddress] = (),
+        pairs: Iterable[tuple[int, int]] = (),
     ) -> RoutingInstance:
         return cls(
             model,
             {q: model.index_of(loc) for q, loc in initial.items()},
             {q: model.index_of(loc) for q, loc in target.items()},
             frozenset(model.index_of(loc) for loc in blocked),
+            tuple(pairs),
         )
 
     @property
     def qubits(self) -> tuple[int, ...]:
         return tuple(sorted(self.initial))
 
+    @property
+    def paired(self) -> frozenset[int]:
+        return frozenset(q for pair in self.pairs for q in pair)
+
+    @property
+    def spectators(self) -> tuple[int, ...]:
+        """Atoms in no pair and with no target (only meaningful with pairs)."""
+        return tuple(
+            q for q in self.qubits if q not in self.paired and q not in self.target
+        )
+
+    def goal_reached(self, final: Mapping[int, int]) -> bool:
+        """Whether ``final`` (atom -> location) meets every target and pair."""
+        if any(final.get(q) != v for q, v in self.target.items()):
+            return False
+        partner = self.model.partner_of
+        for a, b in self.pairs:
+            if partner.get(final[a]) != final[b]:
+                return False
+        if self.pairs:
+            spectator_locs = {final[q] for q in self.spectators}
+            for loc in spectator_locs:
+                if partner.get(loc) in spectator_locs:
+                    return False
+        return True
+
+    def pair_finals(self, horizon: int) -> dict[int, set[int]] | None:
+        """Final locations each paired atom can take within ``horizon`` shots.
+
+        Atom ``a`` of pair ``(a, b)`` may end at ``u`` only if some slot
+        ``{u, v}`` has ``d(a, u) <= horizon`` and ``d(b, v) <= horizon``.
+        ``None`` if some pair has no such slot.
+        """
+        out: dict[int, set[int]] = {}
+        for a, b in self.pairs:
+            da = self.model.distances(self.initial[a], self.blocked)
+            db = self.model.distances(self.initial[b], self.blocked)
+            fa: set[int] = set()
+            fb: set[int] = set()
+            for u, v in self.model.slots:
+                for x, y in ((u, v), (v, u)):
+                    if x in self.blocked or y in self.blocked:
+                        continue
+                    dx, dy = da[x], db[y]
+                    if dx is not None and dy is not None and max(dx, dy) <= horizon:
+                        fa.add(x)
+                        fb.add(y)
+            if not fa:
+                return None
+            out[a], out[b] = fa, fb
+        return out
+
     def lower_bound(self) -> int | None:
-        """``max_q dist(initial_q, target_q)``, or ``None`` if one is unreachable."""
+        """Largest per-atom (or per-pair) distance bound; ``None`` if unreachable.
+
+        A fixed target contributes ``dist(initial, target)``; a pair contributes
+        the best slot's ``max(dist(a, u), dist(b, v))`` over both orders.
+        """
         best = 0
         for q, goal in self.target.items():
             d = self.model.distances(self.initial[q], self.blocked)[goal]
             if d is None:
                 return None
             best = max(best, d)
+        for a, b in self.pairs:
+            da = self.model.distances(self.initial[a], self.blocked)
+            db = self.model.distances(self.initial[b], self.blocked)
+            pair_best: int | None = None
+            for u, v in self.model.slots:
+                for x, y in ((u, v), (v, u)):
+                    if x in self.blocked or y in self.blocked:
+                        continue
+                    dx, dy = da[x], db[y]
+                    if dx is not None and dy is not None:
+                        cost = max(dx, dy)
+                        pair_best = cost if pair_best is None else min(pair_best, cost)
+            if pair_best is None:
+                return None
+            best = max(best, pair_best)
         return best

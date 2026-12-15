@@ -123,6 +123,7 @@ class Encoding:
         self.L: dict[tuple[int, int], int] = {}
         self.U: dict[tuple[int, int], int] = {}
         self.I: dict[int, int] = {}
+        self.Y: dict[tuple[int, int, int], int] = {}
         self._build()
 
     # ── bookkeeping ──────────────────────────────────────────────
@@ -160,18 +161,27 @@ class Encoding:
     # ── construction ─────────────────────────────────────────────
 
     def _domains(self) -> list[dict[int, list[int]]] | None:
-        """``dom[t][q]`` = locations atom ``q`` may occupy at time ``t``."""
+        """``dom[t][q]`` = locations atom ``q`` may occupy at time ``t``.
+
+        A paired atom's goal side is the set of slot locations its pair can
+        reach together within the horizon (:meth:`RoutingInstance.pair_finals`).
+        """
         inst, model, T = self.instance, self.instance.model, self.horizon
         free = [v for v in range(len(model.locations)) if v not in inst.blocked]
+        finals = inst.pair_finals(T) if inst.pairs else {}
+        if finals is None:
+            return None
         dom: list[dict[int, list[int]]] = [{} for _ in range(T + 1)]
         for q in inst.qubits:
             d0 = model.distances(inst.initial[q], inst.blocked)
             goal = inst.target.get(q)
-            dT = (
-                model.distances(goal, inst.blocked, reverse=True)
-                if goal is not None
-                else None
-            )
+            dT: list[int | None] | None
+            if goal is not None:
+                dT = model.distances(goal, inst.blocked, reverse=True)
+            elif q in finals:
+                dT = model.distances_to_set(finals[q], inst.blocked)
+            else:
+                dT = None
             for t in range(T + 1):
                 vs: list[int] = []
                 for v in free:
@@ -187,12 +197,44 @@ class Encoding:
                         if self.options.distance_pruning and b > T - t:
                             continue
                     vs.append(v)
+                if q in finals and t == T:
+                    vs = [v for v in vs if v in finals[q]]
                 if not vs:
                     return None
                 dom[t][q] = vs
             if goal is not None and goal not in dom[T][q]:
                 return None
         return dom
+
+    def _pair_goal(self, dom: list[dict[int, list[int]]]) -> None:
+        """Each pair fills one slot (either order); no two spectators share one."""
+        inst, model, T = self.instance, self.instance.model, self.horizon
+        for p, (a, b) in enumerate(inst.pairs):
+            options: list[int] = []
+            for k, (u, v) in enumerate(model.slots):
+                for o, (x, y) in enumerate(((u, v), (v, u))):
+                    ax, by = self.A.get((a, x, T)), self.A.get((b, y, T))
+                    if ax is None or by is None:
+                        continue
+                    yv = self._var("Y", (p, k, o))
+                    self.Y[p, k, o] = yv
+                    self._add("pair_goal", [-yv, ax])
+                    self._add("pair_goal", [-yv, by])
+                    options.append(yv)
+            self._add("pair_goal", options)  # empty -> unsatisfiable, as it should be
+        spectators = inst.spectators
+        if not spectators:
+            return
+        so: dict[int, int] = {}
+        for q in spectators:
+            for v in dom[T][q]:
+                if v in model.partner_of:
+                    if v not in so:
+                        so[v] = self._var("SO", (v,))
+                    self._add("spectator", [-self.A[q, v, T], so[v]])
+        for u, v in model.slots:
+            if u in so and v in so:
+                self._add("spectator", [-so[u], -so[v]])
 
     def _build(self) -> None:
         inst, T = self.instance, self.horizon
@@ -230,6 +272,9 @@ class Encoding:
                 for v in sorted(cand[t]):
                     lits = [self.A[q, v, t] for q in qubits if (q, v, t) in self.A]
                     self._atmost("location_amo", lits, 1, self.options.amo_encoding)
+
+        if inst.pairs:
+            self._pair_goal(dom)
 
         for s in range(T):
             self._build_shot(s, cand[s], dom)

@@ -96,4 +96,10 @@ def replay(
                 f"atom {q} ends at {model.locations[final[q]]}, "
                 f"not its target {model.locations[goal]}"
             )
+    for a, b in instance.pairs:
+        partner = arch.get_cz_partner(model.locations[final[a]])
+        if partner is None or partner.encode() != model.locations[final[b]].encode():
+            raise PlanError(f"pair ({a}, {b}) does not end in one entangling slot")
+    if not instance.goal_reached(final):
+        raise PlanError("two spectators end in one entangling slot")
     return states

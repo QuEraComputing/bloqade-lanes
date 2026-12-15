@@ -110,7 +110,7 @@ def bfs_optimum(
     }
 
     def is_goal(config: tuple[int, ...]) -> bool:
-        return all(config[qubits.index(q)] == v for q, v in instance.target.items())
+        return instance.goal_reached(dict(zip(qubits, config)))
 
     start = tuple(instance.initial[q] for q in qubits)
     if is_goal(start):
