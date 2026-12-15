@@ -9,9 +9,14 @@ shots" (idle steps are allowed), so satisfiability is monotone in ``T``.
 
 from __future__ import annotations
 
-import threading
+import os
+import pickle
+import select
+import signal
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 from pysat.solvers import Solver
 
@@ -68,23 +73,17 @@ def solve_horizon(
     t0 = time.perf_counter()
     enc = Encoding(instance, horizon, options or EncodingOptions())
     t1 = time.perf_counter()
-    stats: dict[str, int] = {}
+    if time_limit_s is None or not hasattr(os, "fork"):
+        sat, assignment, stats = _solve(enc.clauses, solver_name)
+    else:
+        sat, assignment, stats = _solve_with_deadline(
+            enc.clauses, solver_name, time_limit_s
+        )
+    t2 = time.perf_counter()
     plan: Plan | None = None
-    with Solver(name=solver_name, bootstrap_with=enc.clauses) as solver:
-        timer: threading.Timer | None = None
-        if time_limit_s is not None:
-            timer = threading.Timer(time_limit_s, solver.interrupt)
-            timer.start()
-            sat = solver.solve_limited(expect_interrupt=True)
-            timer.cancel()
-        else:
-            sat = solver.solve()
-        t2 = time.perf_counter()
-        stats = dict(solver.accum_stats() or {})
-        if sat:
-            assignment = solver.get_model()
-            assert assignment is not None
-            plan = enc.decode(assignment)
+    if sat:
+        assert assignment is not None
+        plan = enc.decode(assignment)
     result = HorizonResult(
         horizon=horizon,
         sat=sat,
@@ -102,22 +101,89 @@ def solve_horizon(
     return result, plan
 
 
+_Outcome = tuple[bool | None, list[int] | None, dict[str, Any]]
+
+
+def _solve(clauses: Sequence[Sequence[int]], solver_name: str) -> _Outcome:
+    with Solver(name=solver_name, bootstrap_with=clauses) as solver:
+        sat = solver.solve()
+        model = solver.get_model() if sat else None
+        return sat, model, dict(solver.accum_stats() or {})
+
+
+def _solve_with_deadline(
+    clauses: Sequence[Sequence[int]], solver_name: str, time_limit_s: float
+) -> _Outcome:
+    """Solve in a forked child and kill it at the deadline.
+
+    PySAT cannot interrupt CaDiCaL (``Solver.interrupt`` raises for it), so
+    the limit is enforced at process level, which works for every solver.
+    Returns ``(None, None, {})`` on timeout.
+    """
+    read_fd, write_fd = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # child: solve, send the outcome, exit without cleanup
+        status = 1
+        try:
+            os.close(read_fd)
+            payload = pickle.dumps(_solve(clauses, solver_name))
+            with os.fdopen(write_fd, "wb") as out:
+                out.write(payload)
+            status = 0
+        finally:
+            os._exit(status)
+    os.close(write_fd)
+    deadline = time.monotonic() + time_limit_s
+    chunks: list[bytes] = []
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+                return None, None, {}
+            ready, _, _ = select.select([read_fd], [], [], remaining)
+            if not ready:
+                continue
+            chunk = os.read(read_fd, 1 << 20)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    finally:
+        os.close(read_fd)
+    _, status = os.waitpid(pid, 0)
+    if status != 0 or not chunks:
+        raise RuntimeError(f"SAT solver child exited with status {status}")
+    sat, model, stats = pickle.loads(b"".join(chunks))
+    return sat, model, stats
+
+
 def solve_optimal(
     instance: RoutingInstance,
     max_horizon: int = 30,
     options: EncodingOptions | None = None,
     solver_name: str = "cadical195",
     time_limit_s: float | None = None,
+    budget_s: float | None = None,
 ) -> SolveReport:
-    """Minimum-shot plan by horizon deepening from the distance lower bound."""
+    """Minimum-shot plan by horizon deepening from the distance lower bound.
+
+    ``time_limit_s`` caps each SAT call; ``budget_s`` caps their sum.
+    """
     lb = instance.lower_bound()
     if lb is None:
         return SolveReport("unreachable", None, None, None, ())
     results: list[HorizonResult] = []
+    spent = 0.0
     for horizon in range(lb, max_horizon + 1):
-        result, plan = solve_horizon(
-            instance, horizon, options, solver_name, time_limit_s
-        )
+        limit = time_limit_s
+        if budget_s is not None:
+            remaining = budget_s - spent
+            if remaining <= 0:
+                return SolveReport("timeout", lb, None, None, tuple(results))
+            limit = remaining if limit is None else min(limit, remaining)
+        result, plan = solve_horizon(instance, horizon, options, solver_name, limit)
+        spent += result.solve_s
         results.append(result)
         if result.sat is None:
             return SolveReport("timeout", lb, None, None, tuple(results))

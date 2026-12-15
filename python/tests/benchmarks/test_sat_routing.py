@@ -6,7 +6,9 @@ with a brute-force BFS whose successor relation is decided by the Rust
 validator (exactness).
 """
 
+import json
 import random
+import sys
 from pathlib import Path
 
 import pytest
@@ -24,7 +26,8 @@ from benchmarks.sat_routing.replay import PlanError, replay
 from benchmarks.sat_routing.solve import solve_horizon, solve_optimal
 
 from bloqade.lanes.arch.spec import ArchSpec
-from bloqade.lanes.bytecode._native import LocationAddress
+from bloqade.lanes.bytecode._native import AtomStateData, LocationAddress
+from bloqade.lanes.bytecode.exceptions import MoveValidationError
 
 TESTS = Path(__file__).resolve().parents[1]
 ARCH = TESTS / "fixtures" / "arch"
@@ -215,3 +218,124 @@ def test_horizon_below_the_optimum_is_unsat():
     assert report.optimum is not None
     below, plan = solve_horizon(inst, report.optimum - 1)
     assert below.sat is False and plan is None
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="deadline uses os.fork")
+def test_time_limit_is_enforced_for_cadical():
+    # PySAT cannot interrupt CaDiCaL, so the limit is enforced by killing a
+    # forked child; a 1 ms budget on a refutation that takes far longer must
+    # come back as "unknown" rather than run to completion.
+    model = _model(ARCH / "gate_2x2_s4_hypercube_hypercube.json")
+    starts = [0, 2, 4, 6, 9, 11, 13, 15]
+    goals = [15, 13, 11, 9, 6, 4, 2, 0]
+    inst = RoutingInstance(
+        model, dict(enumerate(starts)), dict(enumerate(goals)), frozenset()
+    )
+    result, plan = solve_horizon(inst, 6, time_limit_s=0.001)
+    assert result.sat is None and plan is None
+
+
+def _spec_json(
+    words: list[list[list[int]]],
+    site_buses: list[dict[str, list[int]]],
+    word_buses: list[dict[str, list[int]]],
+    capacity: tuple[int, int] | None = None,
+) -> str:
+    nx = 1 + max(x for w in words for x, _ in w)
+    ny = 1 + max(y for w in words for _, y in w)
+    spec: dict[str, object] = {
+        "version": "2.0",
+        "words": [{"sites": w} for w in words],
+        "zones": [
+            {
+                "name": "z",
+                "grid": {
+                    "x_start": 0.0,
+                    "y_start": 0.0,
+                    "x_spacing": [1.0] * (nx - 1),
+                    "y_spacing": [1.0] * (ny - 1),
+                },
+                "site_buses": site_buses,
+                "word_buses": word_buses,
+                "words_with_site_buses": [0] if site_buses else [],
+                "sites_with_word_buses": (
+                    list(range(len(words[0]))) if word_buses else []
+                ),
+                "entangling_pairs": [],
+            }
+        ],
+        "zone_buses": [],
+        "modes": [{"name": "default", "zones": [0], "bitstring_order": []}],
+    }
+    if capacity is not None:
+        spec["aod_capacity"] = {"x": capacity[0], "y": capacity[1]}
+    return json.dumps(spec)
+
+
+def test_grid_puzzle_reduction_is_a_valid_spec_with_the_grid_lane_graph():
+    # Note §4: two lockstep shift buses on an m x m word, AOD capacity 1x1.
+    m = 3
+    sites = [[c, r] for r in range(m) for c in range(m)]
+    idx = {(c, r): i for i, (c, r) in enumerate(sites)}
+    right = {
+        "src": [idx[c, r] for r in range(m) for c in range(m - 1)],
+        "dst": [idx[c + 1, r] for r in range(m) for c in range(m - 1)],
+    }
+    down = {
+        "src": [idx[c, r] for r in range(m - 1) for c in range(m)],
+        "dst": [idx[c, r + 1] for r in range(m - 1) for c in range(m)],
+    }
+    model = RoutingModel.from_json(_spec_json([sites], [right, down], [], (1, 1)))
+    edges = {(lane.src, lane.dst) for lane in model.lanes}
+    grid = {
+        (idx[c, r], idx[c + dc, r + dr])
+        for (c, r) in idx
+        for dc, dr in ((1, 0), (-1, 0), (0, 1), (0, -1))
+        if (c + dc, r + dr) in idx
+    }
+    assert edges == grid
+
+
+def test_best_single_shot_is_a_maximum_edge_biclique():
+    # Note §4: atoms on every source of a word bus, and on the destination of
+    # every cell that is not an edge of H; a valid shot is a biclique of H.
+    a, b = 3, 2
+    w0 = [[c, r] for r in range(b) for c in range(a)]
+    w1 = [[c, r + b] for r in range(b) for c in range(a)]
+    model = RoutingModel.from_json(_spec_json([w0, w1], [], [{"src": [0], "dst": [1]}]))
+    group = next(g for g in model.groups if g.label == "z0:word0:fwd")
+    rects = static_rectangles(model, group)
+    rng = random.Random(1)
+    for _ in range(5):
+        edges = {(i, j) for i in range(a) for j in range(b) if rng.random() < 0.6}
+        locs: dict[int, LocationAddress] = {}
+        for (i, j), li in group.cell_lane.items():
+            lane = model.lanes[li]
+            locs[len(locs)] = model.locations[lane.src]
+            if (i, j) not in edges:
+                locs[len(locs)] = model.locations[lane.dst]
+        state = AtomStateData.from_qubit_locations(locs)
+        best_shot = 0
+        for rect in rects:
+            try:
+                token = state.validate_moves(list(rect.lanes), model.arch)
+            except MoveValidationError:
+                continue
+            best_shot = max(best_shot, len(token.movers))
+        best_biclique = max(
+            (
+                len(cols) * len(rows)
+                for cols in _subsets(range(a))
+                for rows in _subsets(range(b))
+                if all((i, j) in edges for i in cols for j in rows)
+            ),
+            default=0,
+        )
+        assert best_shot == best_biclique
+
+
+def _subsets(items: range) -> list[tuple[int, ...]]:
+    from itertools import combinations
+
+    pool = list(items)
+    return [c for r in range(1, len(pool) + 1) for c in combinations(pool, r)]
