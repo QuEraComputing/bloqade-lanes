@@ -9,20 +9,19 @@ shots" (idle steps are allowed), so satisfiability is monotone in ``T``.
 
 from __future__ import annotations
 
-import multiprocessing
+import pickle
+import subprocess
+import sys
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 from pysat.solvers import Solver
 
-from ._solver_worker import solve_in_child
 from .encoding import Encoding, EncodingOptions, Plan
 from .model import RoutingInstance
-
-if TYPE_CHECKING:
-    from multiprocessing.context import ForkServerContext, SpawnContext
 
 
 @dataclass(frozen=True)
@@ -112,56 +111,40 @@ def _solve(clauses: Sequence[Sequence[int]], solver_name: str) -> _Outcome:
         return sat, model, dict(solver.accum_stats() or {})
 
 
-_MP_CONTEXT: ForkServerContext | SpawnContext | None = None
-
-
-def _mp_context() -> ForkServerContext | SpawnContext:
-    """A start method that is safe in a multi-threaded parent.
-
-    ``forkserver`` forks children from a clean single-threaded server, so
-    no lock held by another thread of this process can be inherited in a
-    locked state; ``spawn`` is the fallback where forkserver does not exist.
-    """
-    global _MP_CONTEXT
-    if _MP_CONTEXT is None:
-        if "forkserver" in multiprocessing.get_all_start_methods():
-            _MP_CONTEXT = multiprocessing.get_context("forkserver")
-        else:
-            _MP_CONTEXT = multiprocessing.get_context("spawn")
-    return _MP_CONTEXT
+_WORKER = Path(__file__).with_name("_solver_worker.py")
 
 
 def _solve_with_deadline(
     clauses: Sequence[Sequence[int]], solver_name: str, time_limit_s: float
 ) -> _Outcome:
-    """Solve in a child process and kill it at the deadline.
+    """Solve in a separate interpreter and kill it at the deadline.
 
     PySAT cannot interrupt CaDiCaL (``Solver.interrupt`` raises for it), so
-    the limit is enforced at process level, which works for every solver.
+    the limit is enforced at process level, which works for every solver. The
+    child is a fresh ``python -P`` running ``_solver_worker.py``: unlike a
+    forked child it is safe from a multi-threaded parent, and unlike a
+    multiprocessing spawn it never re-imports the caller's ``__main__``.
     Returns ``(None, None, {})`` on timeout.
     """
-    ctx = _mp_context()
-    receiver, sender = ctx.Pipe(duplex=False)
-    child = ctx.Process(
-        target=solve_in_child, args=(sender, list(clauses), solver_name), daemon=True
+    payload = pickle.dumps(([list(c) for c in clauses], solver_name))
+    child = subprocess.Popen(
+        [sys.executable, "-P", str(_WORKER)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
     )
-    child.start()
-    sender.close()
     try:
-        if not receiver.poll(time_limit_s):
-            child.kill()
-            child.join()
-            return None, None, {}
-        try:
-            sat, model, stats = receiver.recv()
-        except EOFError as err:
-            child.join()
-            raise RuntimeError(
-                f"SAT solver child exited with status {child.exitcode}"
-            ) from err
-    finally:
-        receiver.close()
-    child.join()
+        out, err = child.communicate(payload, timeout=time_limit_s)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.communicate()
+        return None, None, {}
+    if child.returncode != 0 or not out:
+        raise RuntimeError(
+            f"SAT solver child exited with status {child.returncode}: "
+            f"{err.decode(errors='replace').strip()}"
+        )
+    sat, model, stats = pickle.loads(out)
     return sat, model, stats
 
 
@@ -172,14 +155,20 @@ def solve_optimal(
     solver_name: str = "cadical195",
     time_limit_s: float | None = None,
     budget_s: float | None = None,
+    lower_bound_hint: int | None = None,
 ) -> SolveReport:
-    """Minimum-shot plan by horizon deepening from the distance lower bound.
+    """Minimum-shot plan by horizon deepening from the best lower bound.
 
     ``time_limit_s`` caps each SAT call; ``budget_s`` caps their sum.
+    ``lower_bound_hint`` is a lower bound proven elsewhere (for example the
+    bus-schedule bound); deepening starts at the larger of it and the
+    distance bound, so horizons it already rules out are never re-refuted.
     """
     lb = instance.lower_bound()
     if lb is None:
         return SolveReport("unreachable", None, None, None, ())
+    if lower_bound_hint is not None:
+        lb = max(lb, lower_bound_hint)
     results: list[HorizonResult] = []
     spent = 0.0
     for horizon in range(lb, max_horizon + 1):

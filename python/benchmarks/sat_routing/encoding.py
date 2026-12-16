@@ -66,6 +66,11 @@ class EncodingOptions:
     """Add the redundant "at most one atom per location" constraints."""
     first_cz_by: int | None = None
     """With lookahead: the latest step the current layer's CZ may happen at."""
+    required_groups: frozenset[int] | None = None
+    """Bus groups every plan must use (the caller vouches for it, e.g. the
+    needed flips on family H). Each gets "used at some step"; when the horizon
+    equals their number, every step must be one of them, so the rest are
+    ruled out. Both are implied constraints: no plan is lost."""
     amo_encoding: int = EncType.seqcounter
     capacity_encoding: int = EncType.seqcounter
 
@@ -312,6 +317,18 @@ class Encoding:
         if self.options.idle_at_end:
             for s in range(T - 1):
                 self._add("idle", [-self.I[s], self.I[s + 1]])
+
+        required = self.options.required_groups
+        if required is not None:
+            for g in sorted(required):
+                self._add(
+                    "required_group",
+                    [self.S[g, s] for s in range(T) if (g, s) in self.S],
+                )
+            if T == len(required):
+                for (g, s), var in self.S.items():
+                    if g not in required:
+                        self._add("required_group", [-var])
 
     def _build_shot(
         self, s: int, here: set[int], dom: list[dict[int, list[int]]]

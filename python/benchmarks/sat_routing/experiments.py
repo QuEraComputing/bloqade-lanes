@@ -70,6 +70,10 @@ class Job:
     bfs: bool = False
     bfs_max_states: int = 30_000
     kind: str = "random"
+    bus: bool = False
+    """Also record the bus-schedule lower bound (fixed-target instances)."""
+    bus_hint: bool = False
+    """Start horizon deepening at the bus-schedule bound."""
     """``random`` or ``cz_staging`` (see :func:`make_cz_staging_instance`)."""
 
 
@@ -199,8 +203,43 @@ def _heuristic_rows(inst: RoutingInstance) -> dict[str, Any]:
     return out
 
 
+def arch_text(name: str) -> str:
+    """ArchSpec JSON for a bundled name or a family name such as ``H8x8``."""
+    from .families import family_json, parse_family
+
+    if parse_family(name) is not None:
+        return family_json(name)
+    return ARCHS[name].read_text()
+
+
+def make_random_pairs_instance(
+    model: RoutingModel, atoms: int, seed: int
+) -> RoutingInstance:
+    """Atoms on random distinct locations, paired consecutively, placement free."""
+    rng = random.Random(seed)
+    starts = rng.sample(range(len(model.locations)), atoms)
+    pairs = tuple((q, q + 1) for q in range(0, atoms - 1, 2))
+    return RoutingInstance(model, dict(enumerate(starts)), {}, frozenset(), pairs)
+
+
+def _bus_bound(job: Job, inst: RoutingInstance) -> dict[str, Any]:
+    from .families import hypercube_bus_bound, parse_family
+    from .relaxation import bus_schedule_bound
+
+    if not inst.target or inst.pairs:
+        return {}
+    family = parse_family(job.arch)
+    if family is not None and family[0] == "H":
+        value = hypercube_bus_bound(
+            dict(inst.target), dict(inst.initial), family[1], family[2]
+        )
+        return {"bus_bound": value, "bus_status": "closed_form"}
+    bound = bus_schedule_bound(inst, time_limit_s=60)
+    return {"bus_bound": bound.value, "bus_status": bound.status}
+
+
 def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    model = RoutingModel.from_json(ARCHS[job.arch].read_text(), job.capacity)
+    model = RoutingModel.from_json(arch_text(job.arch), job.capacity)
     if job.kind == "cz_staging":
         inst = make_cz_staging_instance(model, job.atoms, job.seed)
     elif job.kind == "cz_free":
@@ -209,8 +248,12 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         inst = make_cz_placement_instance(
             model, job.atoms, job.seed, paired=2 * (job.atoms // 4)
         )
+    elif job.kind == "pairs_random":
+        inst = make_random_pairs_instance(model, job.atoms, job.seed)
     else:
         inst = make_instance(model, job.atoms, job.blocked, job.seed)
+    bus = _bus_bound(job, inst) if job.bus else {}
+    hint = bus.get("bus_bound") if job.bus_hint else None
     t0 = time.perf_counter()
     report = solve_optimal(
         inst,
@@ -219,6 +262,7 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         solver_name=job.solver,
         time_limit_s=job.time_limit_s,
         budget_s=job.budget_s,
+        lower_bound_hint=hint,
     )
     wall = time.perf_counter() - t0
     if report.plan is not None:
@@ -256,12 +300,17 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         }
         for h in report.horizons
     ]
+    proven = [h.horizon + 1 for h in report.horizons if h.sat is False]
+    if report.lower_bound is not None:
+        proven.append(report.lower_bound)
     last_unsat = [h for h in report.horizons if h.sat is False]
     last_sat = [h for h in report.horizons if h.sat]
     row: dict[str, Any] = {
         **base,
         "status": report.status,
         "lower_bound": report.lower_bound,
+        "distance_bound": inst.lower_bound(),
+        "proven_lb": max(proven) if proven else "",
         "optimum": report.optimum,
         "gap": (
             report.optimum - report.lower_bound
@@ -300,6 +349,7 @@ def run_job(job: Job) -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 3,
             ),
         )
+    row.update(bus)
     if job.heuristics:
         row.update(_placement_rows(inst) if inst.pairs else _heuristic_rows(inst))
     if job.bfs:
@@ -401,6 +451,36 @@ def gemini_placement_jobs(seeds: int) -> Iterator[Job]:
                 )
 
 
+FAMILY_SIZES: dict[str, tuple[tuple[int, int], ...]] = {
+    "H": ((4, 4), (4, 8), (8, 8), (8, 16)),
+    "S": ((4, 4), (4, 6), (6, 6), (6, 8), (8, 8)),
+}
+
+
+def family_jobs(seeds: int) -> Iterator[Job]:
+    """Families H and S: routing at fill 1/8 and 1/4, placement at fill 1/4."""
+    for family, sizes in FAMILY_SIZES.items():
+        for rows, cols in sizes:
+            n = rows * cols
+            for kind, atoms in (
+                ("random", max(2, n // 8)),
+                ("random", max(2, n // 4)),
+                ("pairs_random", max(2, 2 * (n // 8))),
+            ):
+                for seed in range(seeds):
+                    yield Job(
+                        "families",
+                        f"{family}{rows}x{cols}",
+                        atoms,
+                        seed,
+                        kind=kind,
+                        bus=kind == "random",
+                        bus_hint=kind == "random",
+                        heuristics=kind == "random",
+                        budget_s=120.0,
+                    )
+
+
 STUDIES: dict[str, Callable[[int], Iterable[Job]]] = {
     "density": density_jobs,
     "constraints": constraint_jobs,
@@ -409,6 +489,7 @@ STUDIES: dict[str, Callable[[int], Iterable[Job]]] = {
     "explicit": explicit_jobs,
     "gemini": gemini_jobs,
     "gemini_placement": gemini_placement_jobs,
+    "families": family_jobs,
 }
 
 

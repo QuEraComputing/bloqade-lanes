@@ -468,6 +468,59 @@ columns, rows with equal neighbourhoods behave identically in the game, so
 computation. The same holds with columns and rows swapped. Hardness through
 bicliques therefore needs `min(columns, rows)` to be unbounded.
 
+### 4.2 Two growing families: hypercube grids and shift grids
+
+`families.py` builds two families of `R × C` grids in one zone. Word `c` is
+column `c`, and its site `r` is row `r`. Columns `(2c, 2c+1)` are entangling
+word pairs, so a CZ slot is two horizontally adjacent sites in one row. Every
+bus is lockstep over the whole grid and runs both ways.
+
+* **H (hypercube):** one site bus per bit of the row index and one word bus
+  per bit of the column index, each flipping that bit. `R` and `C` are powers
+  of two.
+* **S (shifts):** one site bus per vertical shift `d` and one word bus per
+  horizontal shift. These are conveyor buses (source and destination ranges
+  overlap).
+
+Both pass `ArchSpec::validate`. Their structure has closed forms, checked
+against `RoutingModel` up to 16 × 16:
+
+| | lanes | bus groups | diameter | shots per configuration | tone variables per step |
+|---|---|---|---|---|---|
+| H | `N log₂ N` | `2 log₂ N` | `log₂ N` | `≈ 2^(1.6(R+C))` | `O((R + C) log N)` |
+| S | `N (R + C − 2)` | `2 (R + C − 2)` | 2 | `≈ 2^(2(R+C))` | `O((R + C)²)` |
+
+Grids are full (every cell of every group holds a lane). The SAT encoding's
+size per step is `O(n N log N)` on H and `O(n N (R + C))` on S, polynomial,
+while explicit search branches over a number of shots exponential in `R + C`.
+
+**Bus ordering costs only `O(log N)` shots on both.**
+
+* **H.** An atom needs one flip, in a fixed direction, for each bit where its
+  row or column differs from its target. Only that bit's bus supplies it, and
+  flips commute. So the bus-schedule relaxation (§5.7) is exactly the number
+  of distinct needed (axis, bit, direction) flips, at most `2 log₂ N`, in
+  closed form (`hypercube_bus_bound`). The tests check it against the
+  relaxation SAT.
+* **S.** A displacement `dx > 0` is a sum of distinct powers of two. Shifting
+  right by those powers in increasing order keeps the partial sums inside the
+  grid. So for every instance the relaxation is at most
+  `2⌈log₂ R⌉ + 2⌈log₂ C⌉`. When all displacements occur, there are
+  `(2R−1)(2C−1)` subsequence sums to realise, so it is at least about
+  `log₂ N + 2`.
+
+So on these families ordering is cheap, unlike Gemini (§5.7). There each
+atom needs its own row-offset bus and the relaxation grows with the atom
+count. Any shots beyond the bound come from spatial conflicts: a rectangle
+sweeping up atoms that should stay, occupied destinations, and swaps that
+need a detour.
+
+**An implied constraint for H.** At horizon `T = T_bus` there are exactly as
+many steps as needed flips, and each must appear. So every step is a needed
+group, each used once, and no other group is used. Adding that
+(`EncodingOptions.required_groups`) loses no plan, and at larger horizons
+"each needed group at least once" remains implied.
+
 ---
 
 ## 5. Empirical study
@@ -899,6 +952,51 @@ solve each layer to its optimum, then choose among its optimal end states
 with the next layer as the tie-breaker. It captures nearly all of the
 lookahead gain, never makes the current layer worse, and is the cheaper of
 the two two-layer solves.
+
+### 5.11 The families in practice
+
+Routing (random starts and targets) at fills of 1/8 and 1/4, and placement
+(random starts, all atoms paired) at 1/4, three seeds. Deepening starts at the
+bus bound (closed form on H, relaxation SAT on S). The table is the routing
+part. A bracket `[a..b]` is the proven lower bound and the entropy plan when
+SAT timed out.
+
+| family | grid | atoms (fill) | bus bound | `T*` or `[proven..entropy]` | entropy |
+|---|---|---|---|---|---|
+| H | 4 × 4 | 4 (25%) | 4, 6, 6 | 4, 6, 6 | 4, 7, 7 |
+| H | 4 × 8 | 8 (25%) | 10, 10, 8 | 10, 11, 8 | 13, 13, 9 |
+| H | 8 × 8 | 8 (12%) | 10, 11, 8 | 10, 11, 8 | 12, 11, 10 |
+| H | 8 × 8 | 16 (25%) | 12, 12, 12 | [12..24], [12..25], [12..26] | 24, 25, 26 |
+| H | 8 × 16 | 32 (25%) | 14, 14, 14 | [14..48], [14..42], [14..43] | 48, 42, 43 |
+| S | 4 × 6 | 6 (25%) | 6, 7, 6 | 6, 7, 6 | 6, 9, 7 |
+| S | 6 × 8 | 6 (12%) | 6, 7, 7 | 6, 7, 7 | 7, 9, 9 |
+| S | 6 × 8 | 12 (25%) | 7, 7, 7 | [7..15], [7..12], [7..15] | 15, 12, 15 |
+| S | 8 × 8 | 8 (12%) | 6, 7, 6 | 7, [7..12], 6 | 10, 12, 8 |
+| S | 8 × 8 | 16 (25%) | 6, 7, 6 | [7..21], [7..18], [7..21] | 21, 18, 21 |
+
+The H 4 × 8 row uses the implied constraint; without it two of the three
+timed out at 60 s, and with it they solve in 2.2 s and 22.7 s.
+
+* **Where it can be checked, the bus bound is the answer.** On all 34 routing
+  instances SAT solved, `T*` equals the bus bound (32) or exceeds it by one
+  (2). At these sizes spatial conflicts rarely cost a shot, and the optimum is
+  the `O(log N)` ordering bound.
+* **Exact solving stops at about 32–48 sites at 25% fill and 64 at 12%.**
+  Past that, SAT times out at the very first horizon, the bus bound itself,
+  even with 120 s and the implied constraint on H. Placement solves up to 48
+  sites (S 6 × 8, 12 atoms) and times out at 64.
+* **The brackets open up on larger grids.** Entropy plans are 0–4 shots above
+  `T*` where it is known, but on H 8 × 16 at 25% fill they are 42–48 shots
+  against a bound of 14, and on S 8 × 8 at 25%, 18–21 against 6–7. Either
+  the optimum stays near the `O(log N)` bound and the heuristic is about 3×
+  off, or spatial conflicts start to dominate at larger grids. The exact
+  method cannot yet tell these apart.
+
+Settling that needs a strong upper bound at scale, and a lower bound that
+sees spatial conflicts. A constructive router that works through the needed
+flips (H) or binary shifts (S) one bus group at a time, packing each group's
+movers into rectangles, would give the first. Counting, for each needed
+group, the rectangles its movers require would give the second.
 
 ---
 
