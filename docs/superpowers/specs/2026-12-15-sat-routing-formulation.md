@@ -527,6 +527,20 @@ polynomial algorithm, but they differ:
   the toggle game, and NP-hard if the game is. The single best shot is a
   maximum edge biclique on H as well. All of H's possible hardness sits in
   spatial packing, since its ordering part is trivial.
+* **On S, choosing the schedule is quasi-polynomial.** Horizontal and
+  vertical shots act on independent coordinates, so the bus-schedule
+  relaxation splits into two problems, one per axis. Each asks for the
+  shortest sequence of signed shifts such that every atom's displacement is
+  a subsequence sum, with partial sums staying in the grid. A binary
+  schedule shows an optimum of length at most `2⌈log₂ C⌉` (or
+  `2⌈log₂ R⌉`), so trying every sequence over the `2C` possible shifts
+  costs `C^O(log C)`. Checking one sequence is a polynomial DP over columns.
+  Hence the relaxation is computable in `N^O(log N)` time. Whenever atoms do
+  not obstruct each other, so that any set of atoms can take a shift in one
+  shot, routing on S *is* that relaxation. In that regime it is not NP-hard
+  unless NP has quasi-polynomial algorithms, which would contradict the
+  exponential-time hypothesis. Any NP-hardness of S has to come from atoms
+  obstructing each other.
 * **S resists both gadgets.** Every two sites in a row, or in a column, are
   joined by some shift, so no bus group can be isolated. Thinning the kept
   sites until no row or column holds two unrelated ones leaves only paths and
@@ -1020,6 +1034,42 @@ sees spatial conflicts. A constructive router that works through the needed
 flips (H) or binary shifts (S) one bus group at a time, packing each group's
 movers into rectangles, would give the first. Counting, for each needed
 group, the rectangles its movers require would give the second.
+
+### 5.12 Constructive routers for H and S
+
+`constructive.py` has two polynomial-time routers. Both rely on every atom's
+moves on these families commuting: bit flips on H, power-of-two shifts on S.
+
+* **Sweep** (`route`). It cycles through the bus groups, packs each group's
+  movers into greedy maximal rectangles, and lets an atom be swept along when
+  its repair comes later in the same sweep. It breaks deadlocks by moving a
+  blocker to a free site.
+* **Schedule-driven** (`route_scheduled`). It follows a fixed schedule of
+  bus groups: the needed flips (H), or every power-of-two shift with both
+  signs (S). For each atom it precomputes where the target is still
+  reachable, then at each step moves the atoms that must take it and lets
+  others ride when that is harmless.
+
+Both are fast (under a second at 16 × 16 with 64 atoms), and every plan
+passes replay. Neither is near optimal. On the instances where SAT proved
+the optimum they sit 0–5 shots above it, as entropy does. On larger grids
+the sweep is worse than entropy (8 × 16 hypercube, 32 atoms: 58–63 shots
+against entropy's 42–48), and the schedule-driven router is worse still.
+
+**The difficulty for heuristics is packing, not scheduling.** Given the
+*optimal* bus schedule (from the relaxation solve), the schedule-driven
+router reaches the optimum on only 14 of 32 small instances, sometimes far
+off (19 shots against `T* = 7`). With the right order of bus groups, what
+remains is choosing which optional atoms ride and how to cut each step's
+rectangles so that later steps stay unobstructed. That is a look-ahead
+problem, and greedy packing gets it wrong. It is also the part the
+quasi-polynomial argument of §4.2 does not cover.
+
+So neither router can yet tell whether `T*` stays near the `O(log N)` bound
+on large grids. A fixed-schedule SAT is the obvious next tool: take the
+relaxation's schedule (computable in quasi-polynomial time on S) and let SAT
+choose only the rectangles. That removes the bus choice that made the full
+formula hard, and leaves exactly the packing problem identified here.
 
 ---
 

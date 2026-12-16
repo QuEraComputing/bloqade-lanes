@@ -131,3 +131,47 @@ def test_shift_grids_join_every_pair_in_a_row():
     assert all(
         (a, b) in joined for a in range(n) for b in range(a + 1, n) if a % 4 == b % 4
     )
+
+
+@pytest.mark.parametrize("family", ["H", "S"])
+def test_constructive_routers_return_valid_plans_above_the_bounds(family: str):
+    from benchmarks.sat_routing.constructive import (
+        family_schedules,
+        route,
+        route_scheduled,
+        shift_counting_bound,
+    )
+
+    rows, cols = 8, 8
+    model = RoutingModel.from_json(
+        hypercube_grid(rows, cols) if family == "H" else shift_grid(rows, cols)
+    )
+    for seed in range(3):
+        inst = make_instance(model, 16, 0, seed)
+        target, initial = dict(inst.target), dict(inst.initial)
+        bound = (
+            hypercube_bus_bound(target, initial, rows, cols)
+            if family == "H"
+            else shift_counting_bound(inst, rows)
+        )
+        for plan in (
+            route(inst, family, rows, cols),
+            route_scheduled(
+                inst, family, rows, cols, family_schedules(inst, family, rows, cols)
+            ),
+        ):
+            assert plan is not None
+            layers = [[model.lanes[li].address for li in shot] for shot in plan.shots]
+            replay(inst, layers)
+            assert len(plan.shots) >= bound
+
+
+def test_shift_counting_bound_is_below_the_optimum():
+    from benchmarks.sat_routing.constructive import shift_counting_bound
+
+    model = RoutingModel.from_json(shift_grid(4, 6))
+    for seed in range(4):
+        inst = make_instance(model, 5, 0, seed)
+        exact = solve_optimal(inst, max_horizon=16)
+        assert exact.optimum is not None
+        assert shift_counting_bound(inst, 4) <= exact.optimum
