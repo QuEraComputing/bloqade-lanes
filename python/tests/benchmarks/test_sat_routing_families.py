@@ -84,3 +84,50 @@ def test_shift_family_bus_bound_respects_the_binary_ceiling(rows, cols):
         assert bound.status == "proved" and bound.value <= ceiling
         exact = solve_optimal(inst, max_horizon=16)
         assert exact.optimum is not None and bound.value <= exact.optimum
+
+
+def test_hypercube_grids_contain_the_toggle_game():
+    # Note §4.2: keep source columns with bit 0 clear and even parity in the
+    # other bits, and rows of even parity; block the rest. Only the bit-0
+    # column matching survives, so routing is the toggle game on any graph.
+    import random
+
+    from benchmarks.sat_routing.hardness import toggle_numbers
+    from benchmarks.sat_routing.model import RoutingInstance
+
+    rows, cols = 8, 16
+    model = RoutingModel.from_json(hypercube_grid(rows, cols))
+
+    def parity(x: int) -> int:
+        return x.bit_count() % 2
+
+    keep_cols = [c for c in range(cols) if c & 1 == 0 and parity(c >> 1) == 0]
+    keep_rows = [r for r in range(rows) if parity(r) == 0]
+    rng = random.Random(0)
+    for _ in range(3):
+        edges = {
+            (i, j)
+            for i in range(len(keep_cols))
+            for j in range(len(keep_rows))
+            if rng.random() < 0.7
+        }
+        initial, target = {}, {}
+        for q, (i, j) in enumerate(sorted(edges)):
+            c, r = keep_cols[i], keep_rows[j]
+            initial[q], target[q] = c * rows + r, (c | 1) * rows + r
+        kept = set(initial.values()) | set(target.values())
+        blocked = frozenset(v for v in range(len(model.locations)) if v not in kept)
+        inst = RoutingInstance(model, initial, target, blocked)
+        f, _, _ = toggle_numbers(edges)
+        assert solve_optimal(inst, max_horizon=12).optimum == f
+
+
+def test_shift_grids_join_every_pair_in_a_row():
+    model = RoutingModel.from_json(shift_grid(4, 6))
+    joined = {
+        (min(lane.src, lane.dst), max(lane.src, lane.dst)) for lane in model.lanes
+    }
+    n = len(model.locations)
+    assert all(
+        (a, b) in joined for a in range(n) for b in range(a + 1, n) if a % 4 == b % 4
+    )

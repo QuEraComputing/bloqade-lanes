@@ -515,6 +515,29 @@ count. Any shots beyond the bound come from spatial conflicts: a rectangle
 sweeping up atoms that should stay, occupied destinations, and swaps that
 need a detour.
 
+**What this means for hardness.** Neither family has a hardness proof or a
+polynomial algorithm, but they differ:
+
+* **H contains the toggle game of §4.1.** Keep source columns with bit `b`
+  clear and even parity in their other bits, keep rows of even parity, and
+  block everything else. Then the only lanes between kept sites are bit `b`'s
+  column matching. So any bipartite graph of about `C/4 × R/2` embeds, and
+  the routing optimum is its toggle value (checked on random graphs, with no
+  extra lanes). Routing on H with obstacles is therefore at least as hard as
+  the toggle game, and NP-hard if the game is. The single best shot is a
+  maximum edge biclique on H as well. All of H's possible hardness sits in
+  spatial packing, since its ordering part is trivial.
+* **S resists both gadgets.** Every two sites in a row, or in a column, are
+  joined by some shift, so no bus group can be isolated. Thinning the kept
+  sites until no row or column holds two unrelated ones leaves only paths and
+  cycles, on which token sliding is easy. I found no route to hardness. S
+  plausibly is easier, but nothing here proves it.
+* **Neither result reaches low fill without obstacles.** The embedding blocks
+  almost every site, and blocked sites are immovable atoms. For half filling
+  and no obstacles both families are open. The evidence of §5.11 points the
+  other way: wherever the optimum could be computed, it was the `O(log N)`
+  ordering bound or one more.
+
 **An implied constraint for H.** At horizon `T = T_bus` there are exactly as
 many steps as needed flips, and each must appear. So every step is a needed
 group, each used once, and no other group is used. Adding that
