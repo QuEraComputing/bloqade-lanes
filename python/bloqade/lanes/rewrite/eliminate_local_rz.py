@@ -228,17 +228,27 @@ class EliminateLocalRz(passes.Pass):
     def _delete_state_stmt(stmt: move.StatefulStatement) -> None:
         """Unlink ``stmt`` from the state chain and delete it.
 
-        Its ``Store`` goes too when the state it consumed already has one --
-        as every state does after ``PlaceToMove`` -- since a second store of
-        the same value is only noise. Otherwise the ``Store`` is kept, storing
-        the consumed state instead.
+        Its ``Store`` now stores the state ``stmt`` consumed. It goes only
+        where it follows a ``Store`` of that same state with nothing but pure
+        statements between -- as after ``PlaceToMove``, which stores every
+        state it emits -- since it then repeats that store. Anywhere else it
+        is kept: a ``Store`` of some other state in between would otherwise
+        be what a later ``Load`` sees.
         """
-        if any(isinstance(use.stmt, move.Store) for use in stmt.current_state.uses):
-            for use in list(stmt.result.uses):
-                if isinstance(use.stmt, move.Store):
-                    use.stmt.delete()
+        stores = [
+            use.stmt for use in stmt.result.uses if isinstance(use.stmt, move.Store)
+        ]
         stmt.result.replace_by(stmt.current_state)
         stmt.delete()
+        for store in stores:
+            prev = store.prev_stmt
+            while prev is not None and prev.has_trait(ir.Pure):
+                prev = prev.prev_stmt
+            if (
+                isinstance(prev, move.Store)
+                and prev.current_state is store.current_state
+            ):
+                store.delete()
 
     def _drain_before(self, stmt: ir.Statement, groups: Sequence[FrameGroup]) -> None:
         """Emit ``groups`` as ``LocalRz`` just before ``stmt``, on its input state."""

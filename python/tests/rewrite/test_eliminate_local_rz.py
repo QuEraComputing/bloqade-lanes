@@ -144,6 +144,53 @@ def test_local_rz_is_absorbed_into_the_next_local_r():
     assert isinstance(store.current_state.owner, move.Fill)
 
 
+def test_a_store_repeating_the_one_just_before_it_goes():
+    # PlaceToMove's shape: every state is stored as it is emitted.
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A,))
+        move.store(s1)
+        s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
+        move.store(s2)
+        s3 = move.local_r(s2, 0.0, 0.5, location_addresses=(A,))
+        future = move.end_measure(s3, zone_addresses=(Z,))
+        return move.get_future_result(future, zone_address=Z, location_address=A)
+
+    _run(main)
+
+    assert not _rz(main)
+    (store,) = _stmts(main, move.Store)
+    assert isinstance(store.current_state.owner, move.Fill)
+
+
+def test_a_store_with_another_store_before_it_is_kept():
+    """Dropping the Rz's ``Store`` here would leave ``other`` as the state the
+    last ``Load`` sees."""
+
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A,))
+        s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
+        move.store(s1)
+        other = move.move(move.load(), lanes=(WordLaneAddress(0, 0, 0),))
+        move.store(other)
+        move.store(s2)
+        s3 = move.local_r(move.load(), 0.0, 0.5, location_addresses=(A,))
+        future = move.end_measure(s3, zone_addresses=(Z,))
+        return move.get_future_result(future, zone_address=Z, location_address=A)
+
+    _run(main)
+
+    assert not _rz(main)
+    stores = _stmts(main, move.Store)
+    assert len(stores) == 3
+    assert isinstance(stores[1].current_state.owner, move.Move)
+    assert stores[-1].current_state is stores[0].current_state
+    assert isinstance(stores[-1].current_state.owner, move.Fill)
+
+
 def test_phase_follows_the_moved_atom_and_splits_a_disagreeing_local_r():
     @kernel
     def main():
