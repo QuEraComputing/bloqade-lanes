@@ -13,6 +13,12 @@ from kirin.dialects import ilist, py
 from bloqade import qubit as squin_qubit, types as bloqade_types
 from bloqade.lanes.rewrite.normalize_axis_angles import NormalizeGateAxisAngles
 
+# Deprecated with the native EliminateRz; its tests stay until both are
+# removed, without the warning on every construction.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:Call to deprecated class NormalizeGateAxisAngles:DeprecationWarning"
+)
+
 QUBIT = bloqade_types.QubitType
 
 
@@ -181,6 +187,11 @@ CASES = {
     "rotation_angle_is_left_alone": _rotation_angle_is_left_alone,
     "symbolic_axis_gets_a_runtime_mod": _symbolic_axis_gets_a_runtime_mod,
 }
+
+
+def test_constructing_the_rule_is_deprecated():
+    with pytest.deprecated_call(match="EliminateLocalRz"):
+        NormalizeGateAxisAngles()
 
 
 @pytest.mark.parametrize("case", sorted(CASES))

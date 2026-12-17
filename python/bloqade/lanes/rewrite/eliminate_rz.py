@@ -1,10 +1,11 @@
 """EliminateRz: remove ``Rz`` from native-dialect programs by phase commutation.
 
-**No pipeline runs this rule any more.** ``LogicalPipeline`` and
-``PhysicalPipeline`` commute ``Rz`` on the move program instead, with
+**Deprecated since 0.15.0**, and to be removed in a later release. No
+pipeline runs it: ``LogicalPipeline`` and ``PhysicalPipeline`` commute ``Rz``
+on the move program instead, with
 ``bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz``, whose frames are
 per physical atom -- so it also removes the STAR gadget's ``Rz``, which this
-rule has to leave behind. The rule is kept for callers that drive it directly.
+rule has to leave behind. Constructing ``EliminateRz`` warns.
 
 Scans a flat block in order carrying a per-qubit phase *frame*. Each ``Rz`` is
 absorbed into the frame and deleted; each ``R`` has its axis angle shifted by the
@@ -65,6 +66,7 @@ from functools import singledispatchmethod
 
 from bloqade.decoders.dialects.annotate import stmts as annotate
 from bloqade.native.dialects import gate as native_gate
+from deprecated import deprecated
 from kirin import ir
 from kirin.dialects import func, ilist, py
 from kirin.dialects.py import tuple as py_tuple
@@ -91,6 +93,14 @@ class EliminateRzError(ir.ValidationError):
     """
 
 
+@deprecated(
+    version="0.15.0",
+    reason=(
+        "No pipeline runs it. Run "
+        "bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz on the move "
+        "program instead."
+    ),
+)
 @dataclass
 class EliminateRz(RewriteRule):
     """Remove every ``Rz`` from a flat native-dialect program.
