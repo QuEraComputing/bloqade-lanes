@@ -143,8 +143,16 @@ class LogicalPipeline:
 
     The default placement strategy is the one ``PhysicalPipeline`` uses
     (:func:`~bloqade.lanes.heuristics.physical.movement.make_physical_placement_strategy`),
-    built on ``arch_spec``. To get the previous default, pass
-    ``placement_strategy=PalindromePlacementStrategy(inner=LogicalPlacementStrategyNoHome())``.
+    built on ``arch_spec``. To get the previous default, build it on the same
+    spec you give the pipeline (``LogicalPlacementStrategyNoHome()`` alone uses
+    the bundled logical spec, so a custom ``arch_spec`` would not match)::
+
+        LogicalPipeline(
+            arch_spec=spec,
+            placement_strategy=PalindromePlacementStrategy(
+                inner=LogicalPlacementStrategyNoHome(arch_spec=spec)
+            ),
+        )
 
     For exhaustive Gemini Logical initial placement, opt in with
     ``LogicalPipeline(layout_heuristic=LogicalLayoutHeuristicMinMoveTime())``.
