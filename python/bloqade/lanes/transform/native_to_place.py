@@ -62,6 +62,8 @@ class NativeToPlaceBase:
       Default is no rules, and no subclass adds any: ``Rz`` phases are
       commuted into later ``R`` gates after placement instead, by
       ``EliminateLocalRz`` on the move program, where frames are per atom.
+      The hook goes in a later release, with the native ``EliminateRz`` it
+      was built for and the deprecated shape validations it runs.
 
     * ``_post_unroll_validation(out)`` — called after ``AggressiveUnroll``,
       before ``ScfToCfRule``.  Default is a no-op.  Physical subclass runs
@@ -105,6 +107,11 @@ class NativeToPlaceBase:
         This is the only window where the program is a flat block of
         ``native.gate`` statements: ``AggressiveUnroll`` has run, and
         ``RewritePlaceOperations`` has not. Default is no rules.
+
+        No stage overrides it any more, and it goes in a later release with
+        the native ``EliminateRz`` it was built for. Rules returned here are
+        gated on ``FlatBlockValidation`` and ``QubitRegisterValidation``,
+        which are deprecated and warn.
 
         Rules are returned **already wrapped** in whatever traversal they
         need, exactly as ``_squin_clifford_rules`` returns them; the caller

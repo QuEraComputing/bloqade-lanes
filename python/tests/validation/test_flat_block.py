@@ -1,11 +1,18 @@
 """Tests for FlatBlockValidation."""
 
+import pytest
 from kirin import ir, types as kirin_types
 from kirin.dialects import func, py
 from kirin.validation import ValidationSuite
 
 from bloqade import squin
 from bloqade.lanes.validation.flat_block import FlatBlockValidation
+
+# Deprecated with the native EliminateRz it guards; its tests stay until both
+# are removed, without the warning on every construction.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:Call to deprecated class FlatBlockValidation:DeprecationWarning"
+)
 
 
 def _method(*blocks: ir.Block) -> ir.Method:
@@ -27,6 +34,11 @@ def _method(*blocks: ir.Block) -> ir.Method:
 def _errors(method: ir.Method) -> list[str]:
     result = ValidationSuite([FlatBlockValidation]).validate(method)
     return [] if result.is_valid else ["invalid"] * result.error_count()
+
+
+def test_constructing_the_validation_is_deprecated():
+    with pytest.deprecated_call(match="EliminateLocalRz"):
+        FlatBlockValidation()
 
 
 def test_a_single_block_region_is_valid():
