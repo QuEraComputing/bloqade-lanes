@@ -29,12 +29,16 @@ rather than by the rewrite afterwards.
 this analysis has no rule for, or that a pending frame makes invalid (a
 mid-wire initialize). It is recorded with its reason and modelled as a drain:
 the frame is re-emitted as ``LocalRz`` just before it, which restores the
-original program exactly, and is empty afterwards. Whether a barrier is an
-error is the caller's choice (see ``EliminateLocalRz.no_raise``). Everything
-else -- a frame that is unknown because two control-flow paths disagree, a
-state the atom analysis did not resolve, a call that could reach the atom
-state without taking it as an argument -- has no exact local fallback, and
-raises :class:`PhaseFrameError` immediately.
+original program exactly, and is empty afterwards. If the atom analysis cannot
+follow the state past the barrier either -- the usual case for an arch
+extension it has no rule for -- the frame after it is
+:class:`~.lattice.PhaseFrameUntracked`: nothing is pending, nothing is
+attributed to an atom, and every later statement is left as written. Whether a
+barrier is an error is the caller's choice (see ``EliminateLocalRz.no_raise``).
+Everything else -- a frame that is unknown because two control-flow paths
+disagree, a pending frame on a state the atom analysis did not resolve, a call
+that could reach the atom state without taking it as an argument -- has no
+exact local fallback, and raises :class:`PhaseFrameError` immediately.
 """
 
 from __future__ import annotations
@@ -64,6 +68,7 @@ from .lattice import (
     PhaseFrameBottom,
     PhaseFrameLattice,
     PhaseFrameTop,
+    PhaseFrameUntracked,
 )
 from .policy import (
     FrameConflict,
@@ -147,7 +152,11 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
     conflicts: dict[ir.Statement, tuple[FrameConflict, Resolution]] = field(init=False)
     """Every conflict the policy was asked about, and its answer."""
 
-    stored: PhaseFrame = field(init=False)
+    absorbed: set[ir.Statement] = field(init=False)
+    """``LocalRz`` / ``GlobalRz`` folded into a frame, which the rewrite
+    deletes. One past a barrier the atom analysis could not follow is not."""
+
+    stored: PhaseFrame | PhaseFrameUntracked = field(init=False)
     """The frame of the last stored state, mirroring
     ``AtomInterpreter.current_state`` so a ``move.Load`` resumes from the right
     frame."""
@@ -157,11 +166,41 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         self.drains = {}
         self.barriers = {}
         self.conflicts = {}
+        self.absorbed = set()
         self.stored = PhaseFrame()
         return super().initialize()
 
     def method_self(self, method: ir.Method) -> PhaseFrameLattice:
         return PhaseFrameBottom()
+
+    def frame_eval(self, frame: ForwardFrame[PhaseFrameLattice], node: ir.Statement):
+        """Run ``node``'s rule, unless its state is untracked.
+
+        Past a barrier the atom analysis could not follow, every statement
+        runs as written, whatever it is: checked here rather than in each rule.
+        """
+        if not node.has_trait(ir.IsTerminator) and any(
+            isinstance(frame.get(arg), PhaseFrameUntracked)
+            for arg in node.args
+            if is_state(arg)
+        ):
+            return self.untracked(node)
+        return super().frame_eval(frame, node)
+
+    def untracked(self, node: ir.Statement) -> tuple[PhaseFrameLattice, ...]:
+        """``node`` on an untracked state: nothing to record, rewrite or drain."""
+        self.gates.pop(node, None)
+        self.drains.pop(node, None)
+        self.barriers.pop(node, None)
+        self.conflicts.pop(node, None)
+        self.absorbed.discard(node)
+        if isinstance(node, (move.Store, move.EndMeasure)):
+            # Both set the stored state, as in AtomInterpreter.
+            self.stored = PhaseFrameUntracked()
+        return tuple(
+            PhaseFrameUntracked() if is_state(result) else PhaseFrameBottom()
+            for result in node.results
+        )
 
     # -- lookups ------------------------------------------------------------
 
@@ -274,6 +313,19 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
             self.drains.pop(node, None)
         return PhaseFrame()
 
+    def after_barrier(
+        self, state: ir.SSAValue, frame: PhaseFrame
+    ) -> PhaseFrame | PhaseFrameUntracked:
+        """``frame`` on ``state``, or untracked where the atom analysis lost it.
+
+        Only sound for the empty frame a barrier leaves: untracked promises
+        that nothing is pending.
+        """
+        assert not frame, "only a drained frame can become untracked"
+        if isinstance(self.atom_entries.get(state), AtomState):
+            return frame
+        return PhaseFrameUntracked()
+
     def r_gate(
         self,
         node: move.LocalR | move.GlobalR | move.StarR,
@@ -370,7 +422,11 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
                 self.atoms_of(states[0], node),
             )
             return tuple(
-                after if is_state(result) else PhaseFrameBottom()
+                (
+                    self.after_barrier(result, after)
+                    if is_state(result)
+                    else PhaseFrameBottom()
+                )
                 for result in node.results
             )
 

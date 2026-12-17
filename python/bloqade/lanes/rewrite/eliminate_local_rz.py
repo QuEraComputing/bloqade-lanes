@@ -51,6 +51,7 @@ from bloqade.lanes.analysis.phase_frame import (
     PhaseFrame,
     PhaseFrameAnalysis,
     PhaseFrameError,
+    PhaseFrameUntracked,
     SplitConflicts,
 )
 from bloqade.lanes.analysis.phase_frame.analysis import is_state
@@ -111,7 +112,9 @@ class EliminateLocalRz(passes.Pass):
 
     # Inherited ``no_raise`` (default True): when the analysis cannot model the
     # program, skip the pass rather than raise; when it meets a barrier, drain
-    # the frame there rather than raise. Both fallbacks are exact.
+    # the frame there rather than raise, and if the atom analysis cannot
+    # follow the state past it, leave everything after it as written. All
+    # three fallbacks are exact.
 
     def unsafe_run(self, mt: ir.Method) -> RewriteResult:
         try:
@@ -159,9 +162,13 @@ class EliminateLocalRz(passes.Pass):
         residual: tuple[FrameGroup, ...] = ()
         if (tail := self._open_tail(block)) is not None:
             frame = phase_frame.get(tail)
-            if not isinstance(frame, PhaseFrame):
+            if isinstance(frame, PhaseFrame):
+                residual = analysis.drain_groups(
+                    frame, analysis.atoms_of(tail, mt.code)
+                )
+            elif not isinstance(frame, PhaseFrameUntracked):
+                # Untracked has nothing pending; anything else is a bug.
                 raise PhaseFrameError(mt.code, "no Z frame reached the final state")
-            residual = analysis.drain_groups(frame, analysis.atoms_of(tail, mt.code))
 
         return _Plan(mt.code, block, analysis, residual)
 
@@ -189,7 +196,8 @@ class EliminateLocalRz(passes.Pass):
                 self._drain_before(stmt, drained)
                 changed = True
 
-            if isinstance(stmt, (move.LocalRz, move.GlobalRz)):
+            if stmt in analysis.absorbed:
+                assert isinstance(stmt, (move.LocalRz, move.GlobalRz))
                 self._delete_state_stmt(stmt)
                 changed = True
             elif (groups := analysis.gates.get(stmt)) is not None:

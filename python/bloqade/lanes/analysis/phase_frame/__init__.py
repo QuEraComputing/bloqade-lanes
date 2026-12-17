@@ -11,6 +11,7 @@ from .lattice import (
     PhaseFrameBottom as PhaseFrameBottom,
     PhaseFrameLattice as PhaseFrameLattice,
     PhaseFrameTop as PhaseFrameTop,
+    PhaseFrameUntracked as PhaseFrameUntracked,
 )
 from .policy import (
     DrainConflicts as DrainConflicts,

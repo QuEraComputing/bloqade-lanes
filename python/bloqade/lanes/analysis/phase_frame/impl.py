@@ -3,7 +3,9 @@
 Every statement that consumes a ``State`` has a rule here; one that does not
 reaches ``PhaseFrameAnalysis.eval_fallback`` and becomes a barrier. That keeps
 dispatch exhaustive: an arch-extension ``StatefulStatement`` (e.g.
-``gemini.logical.SiteBusMove``) is refused rather than guessed at.
+``gemini.logical.SiteBusMove``) is refused rather than guessed at. None of
+these rules runs on an untracked state: ``PhaseFrameAnalysis.frame_eval``
+passes such a statement through as written.
 """
 
 from __future__ import annotations
@@ -60,6 +62,7 @@ class MoveMethods(interp.MethodTable):
     def local_rz(self, interp_: PhaseFrameAnalysis, frame: Frame_, stmt: move.LocalRz):
         before = interp_.frame_of(frame, stmt.current_state, stmt)
         atoms = interp_.atoms_of(stmt.current_state, stmt)
+        interp_.absorbed.add(stmt)
         return (
             before.add(
                 interp_.atoms_at(atoms, stmt.location_addresses),
@@ -74,6 +77,7 @@ class MoveMethods(interp.MethodTable):
         # Uniform over every atom present, so it never makes frames disagree.
         before = interp_.frame_of(frame, stmt.current_state, stmt)
         atoms = interp_.atoms_of(stmt.current_state, stmt)
+        interp_.absorbed.add(stmt)
         return (
             before.add(atoms.qubit_to_locations.keys(), Phase.of(stmt.rotation_angle)),
         )

@@ -7,6 +7,7 @@ from bloqade.lanes.analysis.phase_frame import (
     PhaseFrame,
     PhaseFrameBottom,
     PhaseFrameTop,
+    PhaseFrameUntracked,
 )
 
 
@@ -54,3 +55,24 @@ def test_join_keeps_equal_frames_and_tops_different_ones():
     assert isinstance(quarter.join(PhaseFrame()), PhaseFrameTop)
     assert quarter.join(PhaseFrameBottom()) is quarter
     assert PhaseFrameBottom().join(quarter) is quarter
+
+
+def test_untracked_sits_between_the_empty_frame_and_top():
+    """Untracked promises only that nothing is pending. An empty frame keeps
+    that promise; a pending phase breaks it, so the two join to top rather
+    than to an untracked state that would silently drop the phase."""
+    untracked = PhaseFrameUntracked()
+    quarter = PhaseFrame({0: Phase(Fraction(1, 4))})
+
+    assert PhaseFrame().is_subseteq(untracked)
+    assert not untracked.is_subseteq(PhaseFrame())
+    assert not quarter.is_subseteq(untracked)
+    assert not untracked.is_subseteq(quarter)
+    assert PhaseFrameBottom().is_subseteq(untracked)
+    assert untracked.is_subseteq(PhaseFrameTop())
+
+    assert PhaseFrame().join(untracked) is untracked
+    assert untracked.join(PhaseFrame()) is untracked
+    assert isinstance(quarter.join(untracked), PhaseFrameTop)
+    assert untracked.meet(PhaseFrame()).is_structurally_equal(PhaseFrame())
+    assert isinstance(quarter.meet(untracked), PhaseFrameBottom)

@@ -24,6 +24,7 @@ __all__ = [
     "PhaseFrameBottom",
     "PhaseFrameLattice",
     "PhaseFrameTop",
+    "PhaseFrameUntracked",
 ]
 
 
@@ -124,6 +125,12 @@ class PhaseFrameLattice(BoundedLattice["PhaseFrameLattice"]):
             return True
         if isinstance(other, PhaseFrameBottom) or isinstance(self, PhaseFrameTop):
             return False
+        if isinstance(other, PhaseFrameUntracked):
+            # Untracked promises only that nothing is pending, which an empty
+            # frame keeps and a pending phase breaks.
+            return isinstance(self, PhaseFrameUntracked) or not self
+        if isinstance(self, PhaseFrameUntracked):
+            return False
         assert isinstance(self, PhaseFrame) and isinstance(other, PhaseFrame)
         return self.phases == other.phases
 
@@ -154,6 +161,18 @@ class PhaseFrameTop(PhaseFrameLattice, metaclass=SingletonMeta):
 @dataclass(eq=False)
 class PhaseFrameBottom(PhaseFrameLattice, metaclass=SingletonMeta):
     """Not a ``State`` value, or not reached."""
+
+
+@final
+@dataclass(eq=False)
+class PhaseFrameUntracked(PhaseFrameLattice, metaclass=SingletonMeta):
+    """Nothing is pending, and nothing from here on is rewritten.
+
+    The state after a barrier the atom analysis could not follow: which atom
+    sits where is unknown from there, so no later phase can be attributed to an
+    atom. The barrier drained the whole frame, so running every later statement
+    exactly as written is exact. Sits above the empty frame, and below top.
+    """
 
 
 @final

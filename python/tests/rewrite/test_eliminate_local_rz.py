@@ -80,6 +80,16 @@ class _OpaqueAtoms(interp.MethodTable):
         return (frame.get(stmt.current_state).copy(),)
 
 
+@statement(dialect=_opaque_dialect)
+class Untraceable(move.StatefulStatement):
+    """An extension the atom analysis has no rule for either, as is the case for
+    ``gemini.logical.SiteBusMove``: the state after it is unresolved."""
+
+
+@wraps(Untraceable)
+def untraceable(current_state: State) -> State: ...
+
+
 kernel = kernel.add(annotate).add(_opaque_dialect)
 
 A = move.LocationAddress(0, 0)
@@ -332,6 +342,51 @@ def test_an_unknown_stateful_statement_drains_under_no_raise():
     # barrier is not shifted a second time.
     (local_r,) = _stmts(main, move.LocalR)
     assert _const(local_r.axis_angle) == 0.0
+
+
+def _rz_around_untraceable():
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A,))
+        s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
+        s3 = move.local_r(s2, 0.0, 0.5, location_addresses=(A,))
+        s4 = move.local_rz(s3, 0.125, location_addresses=(A,))
+        s5 = untraceable(s4)
+        move.store(s5)
+        s6 = move.load()
+        s7 = move.local_rz(s6, 0.0625, location_addresses=(A,))
+        s8 = move.local_r(s7, 0.0, 0.5, location_addresses=(A,))
+        future = move.end_measure(s8, zone_addresses=(Z,))
+        return move.get_future_result(future, zone_address=Z, location_address=A)
+
+    return main
+
+
+def test_a_statement_the_atom_analysis_cannot_follow_raises():
+    with pytest.raises(PhaseFrameError, match="untraceable has no phase-frame rule"):
+        _run(_rz_around_untraceable())
+
+
+def test_rewriting_stops_after_a_statement_the_atom_analysis_cannot_follow():
+    # Past it nothing knows which atom sits where, so nothing after it can be
+    # rewritten. The prefix still is: its frame drains just before the
+    # statement, and everything after it runs exactly as written.
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no "Rz elimination skipped"
+        main = _run(_rz_around_untraceable(), no_raise=True)
+
+    (barrier,) = _stmts(main, Untraceable)
+    first_r, last_r = _stmts(main, move.LocalR)
+    drained, kept = _stmts(main, move.LocalRz)
+    assert _const(first_r.axis_angle) == 0.75  # 0 - 0.25: absorbed
+    assert barrier.current_state is drained.result
+    assert drained.current_state is first_r.result
+    # The whole frame pending at the barrier: 0.25 carried past the R, + 0.125.
+    assert _const(drained.rotation_angle) == 0.375
+    assert _const(kept.rotation_angle) == 0.0625  # after it: untouched
+    assert last_r.current_state is kept.result
+    assert _const(last_r.axis_angle) == 0.0
 
 
 def test_initialize_with_a_pending_frame_is_a_barrier():
