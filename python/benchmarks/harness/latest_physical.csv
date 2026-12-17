@@ -16,7 +16,7 @@ adder_4,rust_ids,builtin,rust,rust_solver,True,375.690017,20,24,0.7080550492,10,
 adder_4,rust_loose_goal,builtin,rust,rust_solver,True,394.388066,14,16,0.7442605473,15,,,,,,,,"loose-goal entangling solver (LooseGoalCzPlacement), defaults"
 adder_4,rust_push_rotate,builtin,rust,rust_solver,True,379.952005,24,30,0.6835331866,0,,,,,,,,"complete rule-based router, not a search; expands no nodes"
 adder_4,rust_receding_horizon,builtin,rust,rust_solver,True,395.733820,12,12,0.7597695119,296,,,,,,,,"receding-horizon loose-goal solver (RecedingHorizonCzPlacement), defaults"
-adder_64,pipeline_default,builtin,rust,rust_solver,True,29800.803499,1472,1666,0.0000000000,8388,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
+adder_64,pipeline_default,builtin,rust,rust_solver,True,11041.070958,1420,1660,0.0000000000,12094,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
 adder_64,pipeline_route_all,builtin,rust,rust_solver,True,69230.884163,1414,1662,0.0000000000,94249,,,,,,,,pipeline_default with mover_selection=ROUTE_ALL
 adder_64,rust_astar,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Compilation did not fully lower to Move IR; place.CZ statements remain.
 adder_64,rust_astar_fallback,builtin,rust,rust_solver,True,15508.505831,1568,1684,0.0000000000,4350,,,,,,,,A* with Push and Rotate as the reliability net on failure
@@ -118,7 +118,7 @@ steane_logical_5,rust_ids,builtin,rust,rust_solver,True,53.502898,18,22,0.798831
 steane_logical_5,rust_loose_goal,builtin,rust,rust_solver,True,65.329240,6,8,0.8887536770,6,,,,,,,,"loose-goal entangling solver (LooseGoalCzPlacement), defaults"
 steane_logical_5,rust_push_rotate,builtin,rust,rust_solver,True,53.263384,38,40,0.6795095283,0,,,,,,,,"complete rule-based router, not a search; expands no nodes"
 steane_logical_5,rust_receding_horizon,builtin,rust,rust_solver,True,60.939482,8,9,0.8765929005,309,,,,,,,,"receding-horizon loose-goal solver (RecedingHorizonCzPlacement), defaults"
-steane_physical_35,pipeline_default,builtin,rust,rust_solver,True,721.758237,96,162,0.0106915041,858,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
+steane_physical_35,pipeline_default,builtin,rust,rust_solver,True,255.288583,88,158,0.0146318762,1297,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
 steane_physical_35,pipeline_route_all,builtin,rust,rust_solver,True,15781.786318,80,160,0.0196671895,36713,,,,,,,,pipeline_default with mover_selection=ROUTE_ALL
 steane_physical_35,rust_astar,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Compilation did not fully lower to Move IR; place.CZ statements remain.
 steane_physical_35,rust_astar_fallback,builtin,rust,rust_solver,True,186.939759,208,246,0.0001215888,673,,,,,,,,A* with Push and Rotate as the reliability net on failure
@@ -135,7 +135,7 @@ steane_physical_35,rust_ids,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Com
 steane_physical_35,rust_loose_goal,builtin,rust,rust_solver,True,355.811101,85,107,0.0190943170,89,,,,,,,,"loose-goal entangling solver (LooseGoalCzPlacement), defaults"
 steane_physical_35,rust_push_rotate,builtin,rust,rust_solver,True,136.975059,184,218,0.0003269848,0,,,,,,,,"complete rule-based router, not a search; expands no nodes"
 steane_physical_35,rust_receding_horizon,builtin,rust,rust_solver,True,1394.815933,69,100,0.0356552428,7216,,,,,,,,"receding-horizon loose-goal solver (RecedingHorizonCzPlacement), defaults"
-trotter_rand_35,pipeline_default,builtin,rust,rust_solver,True,8342.115174,940,1512,0.0000000000,13287,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
+trotter_rand_35,pipeline_default,builtin,rust,rust_solver,True,2839.917500,850,1460,0.0000000000,20478,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
 trotter_rand_35,pipeline_route_all,builtin,rust,rust_solver,True,103016.700860,814,1454,0.0000000000,337900,,,,,,,,pipeline_default with mover_selection=ROUTE_ALL
 trotter_rand_35,rust_astar,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Compilation did not fully lower to Move IR; place.CZ statements remain.
 trotter_rand_35,rust_astar_fallback,builtin,rust,rust_solver,True,3258.027783,1730,2004,0.0000000000,10562,,,,,,,,A* with Push and Rotate as the reliability net on failure
