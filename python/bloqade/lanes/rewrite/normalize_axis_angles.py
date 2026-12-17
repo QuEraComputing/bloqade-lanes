@@ -1,5 +1,10 @@
 """Reduce constant ``R`` axis angles mod one turn, so equal angles can share.
 
+No pipeline runs this rule any more: it existed to tidy up after the native
+``EliminateRz``, which the pipelines replaced with the move-level
+``EliminateLocalRz``. That pass reduces the constant axes it writes mod one
+turn itself.
+
 ``EliminateRz`` folds each commuted phase by plain addition, so a qubit that
 sees N ``Rz(0.25)`` layers ends up with axis angles 0.25, 0.5, ... 0.25*N --
 each a distinct ``py.Constant``, growing without bound with circuit depth.

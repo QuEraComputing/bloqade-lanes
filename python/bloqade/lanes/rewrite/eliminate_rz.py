@@ -1,5 +1,11 @@
 """EliminateRz: remove ``Rz`` from native-dialect programs by phase commutation.
 
+**No pipeline runs this rule any more.** ``LogicalPipeline`` and
+``PhysicalPipeline`` commute ``Rz`` on the move program instead, with
+``bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz``, whose frames are
+per physical atom -- so it also removes the STAR gadget's ``Rz``, which this
+rule has to leave behind. The rule is kept for callers that drive it directly.
+
 Scans a flat block in order carrying a per-qubit phase *frame*. Each ``Rz`` is
 absorbed into the frame and deleted; each ``R`` has its axis angle shifted by the
 frame of the qubits it addresses, and so does each ``StarR``, whose physical
@@ -106,8 +112,8 @@ class EliminateRz(RewriteRule):
     One ``Rz`` is deliberately left behind: the one the STAR gadget
     introduces. It acts on a subset of a block's *physical* qubits, which this
     rule's per-logical-qubit frame does not model, so it passes through and
-    reaches the backend as a physical local ``Rz``. Removing it would need a
-    physical-domain pass, which is out of scope here.
+    reaches the backend as a physical local ``Rz``. Removing it needs a
+    physical-domain pass: ``EliminateLocalRz``.
 
     That is stated here rather than raised as a warning at compile time: the
     condition is static -- a ``StarRz`` is present in the program the caller

@@ -32,6 +32,7 @@ from bloqade.lanes.noise_model import (
     generate_simple_noise_model,
 )
 from bloqade.lanes.passes import SequentialPlacePass
+from bloqade.lanes.rewrite.eliminate_local_rz import EliminateLocalRz
 from bloqade.lanes.transform import (
     LogicalNativeToPlace,
     MoveToSquinLogical,
@@ -278,6 +279,10 @@ class BenchmarkRunner:
                 transversal_rewrite=True,
             )
             move_mt = transversal_rewrites(move_mt)
+            # As in LogicalPipeline, so the estimate covers the pulses it emits.
+            EliminateLocalRz(move_mt.dialects, arch_spec=get_physical_arch_spec())(
+                move_mt
+            )
             # aggressive_unroll is required so the broadcasted state-prep loops
             # (ilist.map/foldl in the init kernels) are fully unrolled; otherwise
             # FidelityAnalysis cannot resolve the per-qubit noise channels behind

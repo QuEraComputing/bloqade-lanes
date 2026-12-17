@@ -19,9 +19,7 @@ from bloqade.lanes.arch.spec import ArchSpec
 from bloqade.lanes.dialects import place
 from bloqade.lanes.dialects.arch import BindArchSpec
 from bloqade.lanes.rewrite import circuit2place, clifford2native
-from bloqade.lanes.rewrite.eliminate_rz import EliminateRz
 from bloqade.lanes.rewrite.initialize import _RewriteU3ToInitialize
-from bloqade.lanes.rewrite.normalize_axis_angles import NormalizeGateAxisAngles
 from bloqade.lanes.rewrite.steane_transversal import (
     RewriteSteaneStarRAxisConvention,
     RewriteSteaneTransversalCliffordAdjoints,
@@ -61,8 +59,9 @@ class NativeToPlaceBase:
       ``AggressiveUnroll`` and after every validator, in the only window where
       the program is a flat block of ``native.gate`` statements.  Returned
       pre-wrapped in their traversal, as ``_squin_clifford_rules`` are.
-      Default is no rules.  Logical subclass runs ``EliminateRz``, commuting
-      ``Rz`` phase into later ``R`` gates instead of emitting it.
+      Default is no rules, and no subclass adds any: ``Rz`` phases are
+      commuted into later ``R`` gates after placement instead, by
+      ``EliminateLocalRz`` on the move program, where frames are per atom.
 
     * ``_post_unroll_validation(out)`` — called after ``AggressiveUnroll``,
       before ``ScfToCfRule``.  Default is a no-op.  Physical subclass runs
@@ -285,20 +284,11 @@ class LogicalNativeToPlace(NativeToPlaceBase):
             # leaves logical CY as Zbar(control) . CY
             # (QuEraComputing/bloqade-internal#404).
             rules.append(rewrite.Walk(RewriteSteaneTransversalCliffordAdjoints()))
-            # StarR's axis is logical; EliminateRz shifts it in the physical
+            # StarR's axis is logical; RewriteStarR lowers it in the physical
             # frame convention the line above establishes. Negating it here
             # puts it in that convention (see the rule's docstring).
             rules.append(rewrite.Walk(RewriteSteaneStarRAxisConvention()))
         return rules
-
-    def _post_unroll_rules(self, no_raise: bool) -> list[RewriteRule]:
-        return [
-            rewrite.Walk(EliminateRz(no_raise=no_raise)),
-            # After EliminateRz, which is what grows the angles, and before
-            # the CSE below, which is what turns equal angles back into one
-            # shared SSA value.
-            rewrite.Walk(NormalizeGateAxisAngles()),
-        ]
 
     def _lower_qubits(self, out: Method) -> None:
         rewrite.Walk(circuit2place.RewriteInitializeToLogicalInitialize()).rewrite(
