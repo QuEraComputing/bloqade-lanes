@@ -50,6 +50,23 @@ bv_70,rust_ids,builtin,rust,rust_solver,True,478.899373,182,182,0.0000000001,211
 bv_70,rust_loose_goal,builtin,rust,rust_solver,True,657.746050,81,81,0.0000003186,87,,,,,,,,"loose-goal entangling solver (LooseGoalCzPlacement), defaults"
 bv_70,rust_push_rotate,builtin,rust,rust_solver,True,755.311720,308,308,0.0000000000,0,,,,,,,,"complete rule-based router, not a search; expands no nodes"
 bv_70,rust_receding_horizon,builtin,rust,rust_solver,True,593.781714,78,78,0.0000004032,1835,,,,,,,,"receding-horizon loose-goal solver (RecedingHorizonCzPlacement), defaults"
+cz_layers_rand_10,pipeline_default,builtin,rust,rust_solver,True,641.551750,64,132,0.2569697026,2521,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
+cz_layers_rand_10,pipeline_route_all,builtin,rust,rust_solver,True,3422.389416,56,132,0.2801072676,27612,,,,,,,,pipeline_default with mover_selection=ROUTE_ALL
+cz_layers_rand_10,rust_astar,builtin,rust,rust_solver,True,91.017708,84,122,0.2134554907,467,,,,,,,,
+cz_layers_rand_10,rust_astar_fallback,builtin,rust,rust_solver,True,104.364250,84,122,0.2134554907,467,,,,,,,,A* with Push and Rotate as the reliability net on failure
+cz_layers_rand_10,rust_bfs,builtin,rust,rust_solver,True,115.034375,84,122,0.2134554907,553,,,,,,,,
+cz_layers_rand_10,rust_cascade_ids,builtin,rust,rust_solver,True,118.034375,84,122,0.2134554907,502,,0,103,0,559,739,0.714286,"IDS, then an A* refinement gated by the completion bound"
+cz_layers_rand_10,rust_cascade_ids_ungated,builtin,rust,rust_solver,True,96.289291,84,122,0.2134554907,637,,,,,,,,cascade-ids with the refinement's completion-bound gate off
+cz_layers_rand_10,rust_dfs,builtin,rust,rust_solver,True,87.164250,92,122,0.1958235302,46,,,,,,,,
+cz_layers_rand_10,rust_entropy_1,builtin,rust,rust_solver,True,107.356167,94,134,0.1848699849,47,,,,,,,,
+cz_layers_rand_10,rust_entropy_10,builtin,rust,rust_solver,True,1013.774959,82,132,0.2116588333,4266,,,,,,,,
+cz_layers_rand_10,rust_entropy_20,builtin,rust,rust_solver,True,1142.132167,82,132,0.2116588333,3942,,,,,,,,
+cz_layers_rand_10,rust_entropy_5,builtin,rust,rust_solver,True,299.188417,86,130,0.2039489527,769,,,,,,,,
+cz_layers_rand_10,rust_greedy,builtin,rust,rust_solver,True,86.599542,88,122,0.2044495237,44,,,,,,,,first-solution Rust solve (non-optimal); Rust solver nodes_explored captured from solver output
+cz_layers_rand_10,rust_ids,builtin,rust,rust_solver,True,96.027250,86,122,0.2089039813,43,,,,,,,,
+cz_layers_rand_10,rust_loose_goal,builtin,rust,rust_solver,True,119.980584,44,53,0.4040520163,50,,,,,,,,"loose-goal entangling solver (LooseGoalCzPlacement), defaults"
+cz_layers_rand_10,rust_push_rotate,builtin,rust,rust_solver,True,85.588084,128,146,0.1236226689,0,,,,,,,,"complete rule-based router, not a search; expands no nodes"
+cz_layers_rand_10,rust_receding_horizon,builtin,rust,rust_solver,True,232.409917,37,50,0.4396518355,2678,,,,,,,,"receding-horizon loose-goal solver (RecedingHorizonCzPlacement), defaults"
 ghz_4,pipeline_default,builtin,rust,rust_solver,True,365.246369,4,6,0.9230445883,24,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
 ghz_4,pipeline_route_all,builtin,rust,rust_solver,True,442.031302,4,6,0.9230445883,116,,,,,,,,pipeline_default with mover_selection=ROUTE_ALL
 ghz_4,rust_astar,builtin,rust,rust_solver,True,505.092926,8,8,0.9018366486,4,,,,,,,,

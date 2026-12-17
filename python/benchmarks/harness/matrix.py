@@ -24,6 +24,7 @@ from bloqade.lanes.heuristics.physical.placement import (
     PhysicalPlacementStrategy,
     RustPlacementTraversal,
 )
+from bloqade.lanes.transform import LogicalPipeline
 
 # Note: the Move Policy DSL strategy (PolicyPlacementStrategy /
 # PolicyTraversal) is intentionally NOT in `default_strategy_configs`.
@@ -38,6 +39,7 @@ def default_strategy_configs(
     arch_spec: tuple[str, Callable[[], ArchSpec]] | None = None,
     *,
     include_completion_bound: bool = False,
+    include_logical_pipeline: bool = False,
 ) -> tuple[StrategyConfig, ...]:
     """Return the default strategy matrix for V1 benchmarks.
 
@@ -59,13 +61,17 @@ def default_strategy_configs(
     `--architecture physical --strategies rust_entropy_5_bounded`: the CLI turns
     this flag on when `--strategies` names a bounded config, so the strategy is
     selectable by name without joining the default physical matrix.
+
+    `include_logical_pipeline` adds `logical_pipeline_default`, the placement
+    strategy `LogicalPipeline` builds for `arch_spec` when given none. Only the
+    logical suite enables it: that pipeline targets the logical spec.
     """
     if arch_spec is None:
         arch_spec_id = BUILTIN_ARCH_SPEC_ID
         factory: Callable[[], ArchSpec] = physical.get_arch_spec
     else:
         arch_spec_id, factory = arch_spec
-    return (
+    configs = (
         StrategyConfig(
             strategy_id="pipeline_default",
             backend="rust",
@@ -325,6 +331,25 @@ def default_strategy_configs(
         if include_completion_bound
         else ()
     )
+    if include_logical_pipeline:
+        configs += (
+            StrategyConfig(
+                strategy_id="logical_pipeline_default",
+                backend="rust",
+                generator_id="rust_solver",
+                # Deliberately unpinned, like `pipeline_default`: this row tracks
+                # whatever `LogicalPipeline` resolves to when given no strategy.
+                # `pipeline_default` is the *physical* pipeline's factory run on
+                # this suite's spec, so it says nothing about what a
+                # `LogicalPipeline` user gets.
+                build_placement_strategy=lambda: LogicalPipeline(
+                    arch_spec=factory()
+                ).resolved_placement_strategy,
+                arch_spec_id=arch_spec_id,
+                notes="shipped LogicalPipeline default; knobs intentionally unpinned",
+            ),
+        )
+    return configs
 
 
 def expand_benchmark_jobs(

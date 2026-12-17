@@ -126,6 +126,10 @@ Regenerate whenever a change alters the deterministic benchmark metrics
   leaves these unpinned so it tracks whatever `PhysicalPipeline` gives a user
   who passes no strategy; that is the row's entire purpose, so a default change
   is *expected* to move it.
+- Changes to the placement strategy `LogicalPipeline` builds when given none.
+  The logical suite's `logical_pipeline_default` row tracks it the same way.
+  (The logical suite's `pipeline_default` row is the *physical* factory run on
+  the logical spec, so it does not track `LogicalPipeline`.)
 
 `wall_time_ms` varies run-to-run and is **not** part of the comparison; do not
 treat wall-time noise as a real diff. It also varies by machine, so do not

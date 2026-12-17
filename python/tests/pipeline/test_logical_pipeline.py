@@ -7,9 +7,11 @@ from bloqade.squin.gate.stmts import CX, CY, CZ, H, S, SqrtX, SqrtY, Swap
 from kirin import rewrite
 from kirin.analysis import CallGraph
 
+from bloqade.lanes.analysis.placement import PalindromePlacementStrategy
 from bloqade.lanes.dialects import place
 from bloqade.lanes.heuristics.logical.layout import LogicalLayoutHeuristic
 from bloqade.lanes.heuristics.logical.placement import LogicalPlacementStrategyNoHome
+from bloqade.lanes.heuristics.physical.nohome import NoHomePlacementStrategy
 from bloqade.lanes.transform import (
     LogicalPipeline,
     PhysicalNativeToPlace,
@@ -63,6 +65,17 @@ def test_logical_pipeline_layout_heuristic_default_is_none():
     """LogicalPipeline.layout_heuristic defaults to None."""
     pipeline = LogicalPipeline()
     assert pipeline.layout_heuristic is None
+
+
+def test_logical_pipeline_default_placement_is_rust_nohome_under_palindrome():
+    """With no strategy given, LogicalPipeline uses PhysicalPipeline's factory
+    on its own spec: Rust NoHome wrapped in palindrome returns."""
+    pipeline = LogicalPipeline()
+    strategy = pipeline.resolved_placement_strategy
+
+    assert isinstance(strategy, PalindromePlacementStrategy)
+    assert isinstance(strategy.inner, NoHomePlacementStrategy)
+    assert strategy.arch_spec is pipeline.arch_spec
 
 
 def test_logical_pipeline_layout_heuristic_mismatch_warns():
