@@ -9,13 +9,12 @@ Phase 1 (return): Hungarian-pick a home layout, then route current → home
 via fixed-target ``solve``.
 Phase 2 (entangling): pick CZ-staging targets per pair, moving one qubit to
 the other's CZ partner site, then route home → staging via fixed-target
-``solve``. Which qubit of each pair moves follows ``mover_selection``: by
-default every assignment (up to ``max_mover_candidates``) is planned with Push
-and Rotate, and the one with the shortest plan is routed alongside the fixed
-rule's, keeping whichever takes fewer layers. A pair with a qubit that has no partner site (e.g. in a storage
-zone with no entangling pairs) is staged on a free entangling slot instead,
-and a pair that cannot be staged makes the result ``unsolvable``. This mirrors
-how :class:`PhysicalPlacementStrategy` routes to pre-computed CZ targets.
+``solve``. By default, compare the routed depths of the fixed rule,
+the best Push and Rotate candidate and a candidate that reuses bus
+directions across the layer. A pair with a qubit that has no partner
+site (e.g. in a storage zone with no entangling pairs) is staged on a free
+entangling slot instead. A pair that cannot be staged makes the result
+``unsolvable``.
 
 Both phases run in Rust via ``NoHomeCzPlacement``.
 """
@@ -47,7 +46,7 @@ class NoHomePlacementStrategy(NoReturnStrategyBase):
         Inner search strategy as a :class:`SearchStrategy` enum used for
         the two routing phases. Default :py:attr:`SearchStrategy.IDS`.
     max_expansions:
-        Maximum node expansions per solve call (shared across phases).
+        Maximum node expansions per routing solve in either phase.
     restarts:
         Number of parallel restarts with perturbed scoring inside each
         routing solve (return phase + entangling phase). The two-phase
@@ -77,18 +76,14 @@ class NoHomePlacementStrategy(NoReturnStrategyBase):
         (default ``1``).
     mover_selection:
         How the CZ phase picks which qubit of each pair moves.
-        :py:attr:`MoverSelection.RANKED` (the default, via ``None``) plans
-        every candidate with Push and Rotate, routes the one with the
-        shortest plan and the rule's, and keeps whichever takes fewer layers,
-        so it is never worse than ``RULE`` (when the rule's candidate does not
-        route, the ranked ones are routed in order until one does);
-        :py:attr:`MoverSelection.ROUTE_ALL` routes every
-        candidate and keeps the one with the fewest move layers, at one
-        routing solve per candidate; :py:attr:`MoverSelection.RULE` applies a
-        fixed per-pair rule with no comparison.
+        :py:attr:`MoverSelection.RANKED` (the default, via ``None``) compares
+        the fixed rule, the best Push and Rotate candidate and a bus-sharing
+        assignment by routed move depth. See :class:`MoverSelection` for
+        the fallback order and other modes.
     max_mover_candidates:
-        Most candidate targets ``RANKED`` and ``ROUTE_ALL`` compare per stage
-        (default ``64``).
+        Cap on the sample size and, separately, the number of routing solves
+        in the CZ phase (default ``64``). A bus-sharing assignment outside
+        the sample gets the next candidate index and uses a remaining solve.
 
     Notes
     -----
