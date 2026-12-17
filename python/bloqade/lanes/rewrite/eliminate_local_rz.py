@@ -78,17 +78,27 @@ class _Plan:
 class EliminateLocalRz(passes.Pass):
     """Delete every ``LocalRz``/``GlobalRz`` in a move program.
 
-    **Preconditions.** A single-block callable region (the pipelines' move IR
-    always is), and an ``arch_spec`` that matches the program's address space
-    -- the physical spec for post-transversal IR, the logical one before it.
+    **Preconditions.** A whole program: a single-block callable region
+    holding one linear state chain that starts from an empty machine, as the
+    pipelines' inlined move IR always does. A kernel that acts on atoms its
+    caller placed -- through a ``State`` argument, a ``Load`` it gates before
+    any ``Fill``, or a call that reaches the state -- is refused: inline it
+    into its caller first. (One that fills cannot also hold its caller's
+    atoms: ``Fill`` numbers atoms from 0, and the atom analysis rejects a
+    second atom 0.) And an ``arch_spec``
+    that matches the program's address space -- the physical spec for
+    post-transversal IR, the logical one before it.
 
     **Exactness.** Every rewrite is an identity on the physical circuit, up to
     a global phase. The only thing given up is the residual frame at
     measurement, which is diagonal and so invisible to a Z-basis readout; set
     ``flush_residual`` to keep it.
 
-    Run it once per program: a second run finds nothing to do under the
-    default policy, and with ``DrainConflicts`` it re-derives the same drains.
+    Run it once per program. A second run leaves the program as it is, but
+    does not always report that: on a program that ends in a measurement it
+    finds nothing to do under the default policy, and with ``DrainConflicts``
+    it re-derives the same drains; on a fragment it absorbs the residual it
+    wrote back and writes the same one back again.
     """
 
     name: ClassVar[str] = "eliminate_local_rz"
@@ -149,6 +159,8 @@ class EliminateLocalRz(passes.Pass):
                 f"in execution order, and this one has {len(region.blocks)} blocks",
             )
         (block,) = region.blocks
+        self._check_linear(block)
+        self._check_fills_first(block)
 
         atom_frame, _ = AtomInterpreter(mt.dialects, arch_spec=self.arch_spec).run(mt)
         analysis = PhaseFrameAnalysis(
@@ -172,17 +184,93 @@ class EliminateLocalRz(passes.Pass):
 
         return _Plan(mt.code, block, analysis, residual)
 
+    @classmethod
+    def _check_linear(cls, block: ir.Block) -> None:
+        """Refuse a state chain that forks or picks up an old state again.
+
+        Frames follow ``State`` values, but the hardware runs statements in
+        program order. The two agree when every statement takes the latest
+        state and every ``move.Load`` resumes from it: the chain is then one
+        line through the block. Otherwise an Rz can sit on a branch nothing
+        continues, and deleting it would lose a phase the hardware applies.
+        A ``Store`` of an older state is harmless until a ``Load`` reads it.
+        """
+        latest = next((arg for arg in block.args if is_state(arg)), None)
+        resumes_latest = True
+        for stmt in block.stmts:
+            if isinstance(stmt, move.Load):
+                if not resumes_latest:
+                    raise PhaseFrameError(
+                        stmt,
+                        "Rz elimination needs one linear state chain, and this "
+                        "load resumes from a state that later statements have "
+                        "moved past",
+                    )
+                latest = stmt.result
+                continue
+            if isinstance(stmt, move.Store):
+                resumes_latest = stmt.current_state is latest
+                continue
+            if any(is_state(arg) and arg is not latest for arg in stmt.args):
+                raise PhaseFrameError(
+                    stmt,
+                    "Rz elimination needs one linear state chain, and "
+                    f"{stmt.name} takes a state that is not the latest one",
+                )
+            if (state := cls._state_result(stmt)) is not None:
+                latest = state
+                # A mid-circuit Measure stores the state it measured.
+                resumes_latest = isinstance(stmt, move.Measure)
+            elif any(is_state(arg) for arg in stmt.args):
+                # Taken and not handed on -- by the end measurement, or by a
+                # call that returns no state -- so the chain ends here, and
+                # the state it took is spent. A Load may still resume: the
+                # measurement stores what it measured, and past a call the
+                # analysis resumes untracked, leaving the rest as written.
+                latest, resumes_latest = None, True
+
     @staticmethod
-    def _open_tail(block: ir.Block) -> ir.SSAValue | None:
-        """The last state of ``block``'s chain, or ``None`` if a measurement ends it."""
+    def _check_fills_first(block: ir.Block) -> None:
+        """Refuse a program that acts on atoms before it fills any.
+
+        The atom analysis starts from an empty machine, as a whole program
+        does. A kernel that gates the state it loads before any ``Fill`` is
+        acting on atoms its caller placed, where every site looks empty: an Rz
+        there would be deleted as a no-op.
+        """
+        for stmt in block.stmts:
+            if isinstance(stmt, move.Fill):
+                return
+            if isinstance(stmt, move.Store) or stmt.has_trait(ir.IsTerminator):
+                continue
+            if any(is_state(arg) for arg in stmt.args):
+                raise PhaseFrameError(
+                    stmt,
+                    f"{stmt.name} acts on atoms before any fill, so they were "
+                    "placed by a caller; Rz elimination needs the whole program",
+                )
+
+    @staticmethod
+    def _state_result(stmt: ir.Statement) -> ir.SSAValue | None:
+        """The state ``stmt`` hands on, if any -- a call's included."""
+        return next(filter(is_state, stmt.results), None)
+
+    @classmethod
+    def _open_tail(cls, block: ir.Block) -> ir.SSAValue | None:
+        """The last state of ``block``'s chain, or ``None`` if something ends it.
+
+        A measurement ends it, and so does a call that takes the state and
+        returns none; the block's terminator does not, being a use of the
+        tail that should see the residual.
+        """
         tail: ir.SSAValue | None = None
         for stmt in block.stmts:
-            consumes = stmt.get_trait(move.ConsumesState)
-            if consumes is not None and consumes.terminates:
+            if isinstance(stmt, move.Store) or stmt.has_trait(ir.IsTerminator):
+                continue
+            if (state := cls._state_result(stmt)) is not None:
+                tail = state
+            elif any(is_state(arg) for arg in stmt.args):
                 tail = None
-            emits = stmt.get_trait(move.EmitsState)
-            if emits is not None:
-                tail = emits.get_state_result(stmt)
         return tail
 
     # -- rewrite ------------------------------------------------------------
@@ -259,14 +347,25 @@ class EliminateLocalRz(passes.Pass):
     def _flush_after(
         self, tail: ir.SSAValue, groups: Sequence[FrameGroup], block: ir.Block
     ) -> None:
-        """Emit ``groups`` as ``LocalRz`` on ``tail`` and make every later use see them."""
-        uses = list(tail.uses)
-        owner = tail.owner
-        if isinstance(owner, ir.Statement):
-            anchor = owner.next_stmt
-        else:
-            anchor = block.first_stmt
-        assert anchor is not None, "a state's producer is never the block terminator"
+        """Emit ``groups`` as ``LocalRz`` on ``tail`` and make every later use see them.
+
+        They go right after ``tail`` or after the last value their angles
+        read, whichever is later. An absorbed Rz can be the last thing in the
+        block, its angle computed after ``tail`` (the STAR gadget's is); once
+        it is deleted, the residual still reads that angle.
+        """
+        position = {stmt: index for index, stmt in enumerate(block.stmts)}
+        owners = [tail.owner] + [
+            value.owner for group in groups for value, _ in group.phase.symbols
+        ]
+        last = max(
+            (owner for owner in owners if isinstance(owner, ir.Statement)),
+            key=position.__getitem__,
+            default=None,
+        )
+        anchor = block.first_stmt if last is None else last.next_stmt
+        assert anchor is not None, "a value is never defined by the terminator"
+        uses = [use for use in tail.uses if position[use.stmt] >= position[anchor]]
         state = self._emit_rz(tail, groups, anchor)
         for use in uses:
             use.stmt.args.set_item(use.index, state)

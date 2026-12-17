@@ -194,9 +194,10 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         self.barriers.pop(node, None)
         self.conflicts.pop(node, None)
         self.absorbed.discard(node)
-        if isinstance(node, (move.Store, move.EndMeasure)):
-            # Both set the stored state, as in AtomInterpreter.
-            self.stored = PhaseFrameUntracked()
+        # Whatever a Load resumes from past here is downstream of this state
+        # (the chain is linear), whether ``node`` stores it, measures it, or
+        # hands it to a call that stores its own.
+        self.stored = PhaseFrameUntracked()
         return tuple(
             PhaseFrameUntracked() if is_state(result) else PhaseFrameBottom()
             for result in node.results
@@ -214,10 +215,12 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         if isinstance(lattice, PhaseFrame):
             return lattice
         if isinstance(lattice, PhaseFrameTop):
+            if isinstance(value, ir.BlockArgument):
+                reason = "it is passed in, so the caller decides what is pending"
+            else:
+                reason = "two control-flow paths carrying different frames meet"
             raise PhaseFrameError(
-                node,
-                "the pending Z frame on this state is unknown: two control-flow "
-                "paths carrying different frames meet before it",
+                node, f"the pending Z frame on this state is unknown: {reason}"
             )
         raise PhaseFrameError(node, "no Z frame reached this state")
 
@@ -303,7 +306,12 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         before: PhaseFrame,
         atoms: AtomStateData,
     ) -> PhaseFrame:
-        """Record ``node`` as a barrier and drain the whole frame before it."""
+        """Record ``node`` as a barrier and drain the whole frame before it.
+
+        The drain leaves nothing pending anywhere, so the stored frame empties
+        too: a ``move.Load`` past the barrier would otherwise pick the drained
+        phases up again from the last ``move.Store`` before it.
+        """
         self.barriers[node] = reason
         self.gates.pop(node, None)
         drained = self.drain_groups(before, atoms)
@@ -311,6 +319,8 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
             self.drains[node] = drained
         else:
             self.drains.pop(node, None)
+        if isinstance(self.stored, PhaseFrame):
+            self.stored = PhaseFrame()
         return PhaseFrame()
 
     def after_barrier(
@@ -421,6 +431,12 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
                 before,
                 self.atoms_of(states[0], node),
             )
+            if not any(is_state(result) for result in node.results):
+                # It takes the state and hands none on -- a call -- so what a
+                # later Load sees is whatever it stored, which the atom
+                # analysis cannot see either: atoms may have moved since the
+                # last Store it did see. Nothing is pending, so resume untracked.
+                self.stored = PhaseFrameUntracked()
             return tuple(
                 (
                     self.after_barrier(result, after)

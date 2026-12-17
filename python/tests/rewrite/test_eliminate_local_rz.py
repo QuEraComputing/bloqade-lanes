@@ -165,8 +165,8 @@ def test_a_store_repeating_the_one_just_before_it_goes():
 
 
 def test_a_store_with_another_store_before_it_is_kept():
-    """Dropping the Rz's ``Store`` here would leave ``other`` as the state the
-    last ``Load`` sees."""
+    """Dropping the Rz's ``Store`` here would leave the stale ``store(s0)``
+    as the state the last ``Load`` sees, which holds no atom."""
 
     @kernel
     def main():
@@ -174,8 +174,7 @@ def test_a_store_with_another_store_before_it_is_kept():
         s1 = move.fill(s0, location_addresses=(A,))
         s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
         move.store(s1)
-        other = move.move(move.load(), lanes=(WordLaneAddress(0, 0, 0),))
-        move.store(other)
+        move.store(s0)  # stale, but harmless: the next store supersedes it
         move.store(s2)
         s3 = move.local_r(move.load(), 0.0, 0.5, location_addresses=(A,))
         future = move.end_measure(s3, zone_addresses=(Z,))
@@ -186,9 +185,41 @@ def test_a_store_with_another_store_before_it_is_kept():
     assert not _rz(main)
     stores = _stmts(main, move.Store)
     assert len(stores) == 3
-    assert isinstance(stores[1].current_state.owner, move.Move)
+    assert isinstance(stores[1].current_state.owner, move.Load)
     assert stores[-1].current_state is stores[0].current_state
     assert isinstance(stores[-1].current_state.owner, move.Fill)
+
+
+def test_a_load_of_a_state_the_chain_has_moved_past_is_refused():
+    """The ``Load`` resumes from ``s1``, but the Rz already moved the chain on
+    to ``s2``: frames would follow ``s1`` while the hardware has applied the
+    Rz, so the pass refuses rather than guess."""
+
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A,))
+        s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
+        move.store(s1)
+        s3 = move.local_r(move.load(), 0.0, 0.5, location_addresses=(A,))
+        move.store(s3)
+        move.store(s2)
+
+    with pytest.raises(PhaseFrameError, match="moved past"):
+        _run(main)
+
+
+def test_a_forked_state_chain_is_refused():
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A,))
+        move.local_rz(s1, 0.25, location_addresses=(A,))
+        s3 = move.local_r(s1, 0.0, 0.5, location_addresses=(A,))
+        move.store(s3)
+
+    with pytest.raises(PhaseFrameError, match="not the latest one"):
+        _run(main)
 
 
 def test_phase_follows_the_moved_atom_and_splits_a_disagreeing_local_r():
@@ -468,6 +499,30 @@ def _two_block_program() -> ir.Method:
     tail.stmts.append(ret)
     block.stmts.append(cf.Branch(arguments=(), successor=tail))
     return main
+
+
+def test_a_state_passed_in_is_refused():
+    @kernel
+    def main(state: State):
+        s1 = move.fill(state, location_addresses=(B,))
+        s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
+        s3 = move.local_r(s2, 0.0, 0.5, location_addresses=(A,))
+        move.store(s3)
+
+    with pytest.raises(PhaseFrameError, match="it is passed in"):
+        _run(main)
+
+
+def test_gating_loaded_atoms_before_any_fill_is_refused():
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.local_rz(s0, 0.25, location_addresses=(A,))
+        s2 = move.local_r(s1, 0.0, 0.5, location_addresses=(A,))
+        move.store(s2)
+
+    with pytest.raises(PhaseFrameError, match="before any fill"):
+        _run(main)
 
 
 def test_a_multi_block_program_raises():

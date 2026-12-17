@@ -145,6 +145,8 @@ class MoveMethods(interp.MethodTable):
     def measure(self, interp_: PhaseFrameAnalysis, frame: Frame_, stmt: move.Measure):
         before = interp_.frame_of(frame, stmt.current_state, stmt)
         after = interp_.measured(stmt, before, stmt.future)
+        # Mirrors AtomInterpreter, which stores the measured state here too.
+        interp_.stored = after
         return (after, PhaseFrameBottom())
 
     @interp.impl(move.EndMeasure)

@@ -186,7 +186,11 @@ class RewriteStarRz(rewrite_abc.RewriteRule):
     transform_location: Callable[[LocationAddress], Iterable[LocationAddress] | None]
 
     def _theta_star_ir(self, node: move.StarRz | move.StarR) -> ir.SSAValue:
-        theta_star = func.Invoke((node.rotation_angle,), callee=steane_star_theta)
+        # Pure arithmetic, so DCE can drop it once EliminateLocalRz has folded
+        # the gadget's LocalRz away and nothing reads the angle any more.
+        theta_star = func.Invoke(
+            (node.rotation_angle,), callee=steane_star_theta, purity=True
+        )
         theta_star.insert_before(node)
         return theta_star.result
 
@@ -266,10 +270,14 @@ class RewriteStarR(RewriteStarRz):
             (axis_stmt := py.Constant(phi_p)).insert_before(node)
             (theta_stmt := py.Constant(theta_p)).insert_before(node)
             return axis_stmt.result, theta_stmt.result
-        phi_p_stmt = func.Invoke((node.axis_angle,), callee=steane_star_physical_axis)
+        phi_p_stmt = func.Invoke(
+            (node.axis_angle,), callee=steane_star_physical_axis, purity=True
+        )
         phi_p_stmt.insert_before(node)
         theta_p_stmt = func.Invoke(
-            (phi_p_stmt.result, node.rotation_angle), callee=steane_star_physical_theta
+            (phi_p_stmt.result, node.rotation_angle),
+            callee=steane_star_physical_theta,
+            purity=True,
         )
         theta_p_stmt.insert_before(node)
         return phi_p_stmt.result, theta_p_stmt.result
