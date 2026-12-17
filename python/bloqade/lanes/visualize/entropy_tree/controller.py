@@ -1,6 +1,6 @@
 """Interactive controller for the entropy-tree visualizer.
 
-Extends :class:`bloqade.lanes.visualize.app.DebuggerController` so the
+Extends :class:`bloqade.lanes.visualize._stepper.StepperController` so the
 slider, Prev/Next buttons, and keyboard shortcuts come for free.
 """
 
@@ -16,7 +16,7 @@ from matplotlib.widgets import Slider
 
 from bloqade.lanes.bytecode._native import EntropyScorer
 from bloqade.lanes.bytecode.encoding import LocationAddress
-from bloqade.lanes.visualize.app import DebuggerController
+from bloqade.lanes.visualize._stepper import StepperController
 from bloqade.lanes.visualize.entropy_tree.renderer import (
     draw_focus_panel,
     draw_metadata_panel,
@@ -30,7 +30,7 @@ from bloqade.lanes.visualize.entropy_tree.state import (
 
 
 @dataclass
-class EntropyTreeController(DebuggerController):
+class EntropyTreeController(StepperController):
     """Drives the interactive entropy-tree view."""
 
     reducer: TreeStateReducer
