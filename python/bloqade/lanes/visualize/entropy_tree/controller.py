@@ -1,6 +1,6 @@
 """Interactive controller for the entropy-tree visualizer.
 
-Extends :class:`bloqade.lanes.visualize.app.DebuggerController` so the
+Extends :class:`bloqade.lanes.visualize._stepper.StepperController` so the
 slider, Prev/Next buttons, and keyboard shortcuts come for free.
 """
 
@@ -16,7 +16,7 @@ from matplotlib.widgets import Slider
 
 from bloqade.lanes.bytecode._native import EntropyScorer
 from bloqade.lanes.bytecode.encoding import LocationAddress
-from bloqade.lanes.visualize.app import DebuggerController
+from bloqade.lanes.visualize._stepper import StepperController
 from bloqade.lanes.visualize.entropy_tree.renderer import (
     draw_focus_panel,
     draw_metadata_panel,
@@ -30,7 +30,7 @@ from bloqade.lanes.visualize.entropy_tree.state import (
 
 
 @dataclass
-class EntropyTreeController(DebuggerController):
+class EntropyTreeController(StepperController):
     """Drives the interactive entropy-tree view."""
 
     reducer: TreeStateReducer
@@ -110,10 +110,10 @@ class EntropyTreeController(DebuggerController):
     def run_mpl_event_loop(self, ax, fig) -> None:  # type: ignore[override,no-untyped-def]
         """Slider-only event loop — no Prev/Next/Exit buttons.
 
-        Overrides :meth:`DebuggerController.run_mpl_event_loop` to reclaim the
+        Overrides :meth:`StepperController.run_mpl_event_loop` to reclaim the
         figure area those buttons would otherwise occupy. Keyboard shortcuts
         (``left`` / ``right`` / ``escape``) still drive navigation via the
-        inherited :meth:`DebuggerController.on_key` dispatcher.
+        inherited :meth:`StepperController.on_key` dispatcher.
         """
         _ = ax  # kept for base-class signature compatibility
         self.slider = None
