@@ -110,10 +110,10 @@ class EntropyTreeController(StepperController):
     def run_mpl_event_loop(self, ax, fig) -> None:  # type: ignore[override,no-untyped-def]
         """Slider-only event loop — no Prev/Next/Exit buttons.
 
-        Overrides :meth:`DebuggerController.run_mpl_event_loop` to reclaim the
+        Overrides :meth:`StepperController.run_mpl_event_loop` to reclaim the
         figure area those buttons would otherwise occupy. Keyboard shortcuts
         (``left`` / ``right`` / ``escape``) still drive navigation via the
-        inherited :meth:`DebuggerController.on_key` dispatcher.
+        inherited :meth:`StepperController.on_key` dispatcher.
         """
         _ = ax  # kept for base-class signature compatibility
         self.slider = None
