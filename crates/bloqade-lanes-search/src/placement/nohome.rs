@@ -8,7 +8,7 @@
 //! The assignment is solved with the Hungarian algorithm (reused from
 //! [`crate::ops::entangling`]), making it polynomial and architecture-general.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use bloqade_lanes_bytecode_core::arch::addr::{Direction, LocationAddr, MoveType};
 
@@ -16,6 +16,7 @@ use crate::ops::entangling;
 use crate::primitives::config::Config;
 use crate::primitives::distance::DistanceTable;
 use crate::primitives::lane_index::LaneIndex;
+use crate::primitives::ordering::GroupKey;
 use crate::primitives::path::find_path_occupied;
 
 /// Lane-signature triple: identifies a parallelisable bus group.
@@ -25,7 +26,7 @@ type LaneSig = (MoveType, u32, Direction);
 /// `(score, hole_index, hop_cost, sig_set)`.
 type EdgeScore = (f64, usize, u32, HashSet<LaneSig>);
 
-/// A CZ pair with each qubit's current location:
+/// A CZ pair with each qubit's current or proposed location:
 /// `((control, location), (target, location))`.
 type StagePair = ((u32, LocationAddr), (u32, LocationAddr));
 
@@ -40,6 +41,10 @@ struct CzCandidates {
     /// `Ranked` or `RouteAll`, the rule's assignment cannot be placed or puts
     /// two qubits on one location, and another assignment can.
     has_rule: bool,
+    /// Keep the original Push and Rotate sample independent of the bus choice.
+    sample_len: usize,
+    /// Index of the bus-sharing target, which may already be in the sample.
+    shared: Option<usize>,
 }
 
 /// The CZ phase's outcome: its routing result and every candidate it routed.
@@ -65,15 +70,11 @@ pub enum MoverSelection {
     /// qubits share a word, else the target if it sits on a home site, else
     /// the control. One routing solve.
     Rule,
-    /// Plan every candidate with Push and Rotate, which is fast and always
-    /// finishes but is not shortest, and route the candidate with the
-    /// shortest plan. The plan's length is an upper bound on the candidate's
-    /// cost, but not always a good predictor of the router's, so the rule's
-    /// candidate is routed too and the ranked pick is kept only if it takes
-    /// fewer layers: never worse than [`Self::Rule`]. Two routing solves, or
-    /// one when the rule's candidate is ranked first, whenever the rule's
-    /// candidate routes. When it does not, the ranked candidates are routed in
-    /// order until one does, up to [`NoHomeOptions::max_mover_candidates`].
+    /// Route the rule's target and the target with the shortest Push and
+    /// Rotate plan. If neither routes, try the remaining ranked targets
+    /// until one succeeds. Also try a distinct assignment that favours
+    /// sharing buses in the same direction across the layer. Keep the
+    /// shortest successful route, preferring the earlier candidate on ties.
     #[default]
     Ranked,
     /// Route every candidate and keep the one with the fewest move layers,
@@ -103,10 +104,10 @@ pub struct NoHomeOptions {
     /// How the CZ phase picks which qubit of each pair moves (default
     /// [`MoverSelection::Ranked`]).
     pub mover_selection: MoverSelection,
-    /// Most candidate targets [`MoverSelection::Ranked`] and
-    /// [`MoverSelection::RouteAll`] compare (default 64). A stage with more
-    /// mover assignments than this compares the rule's, every single-pair
-    /// flip of it, and a seeded sample of the rest.
+    /// Cap on the sample size and, separately, the number of routing solves
+    /// in the CZ phase (default 64). Large stages sample the rule, single-pair
+    /// flips and seeded random assignments. A bus-sharing assignment outside
+    /// the sample gets the next candidate index and uses a remaining solve.
     pub max_mover_candidates: usize,
 }
 
@@ -172,6 +173,38 @@ fn mover_assignments(rule: &[bool], cap: usize) -> Vec<Vec<bool>> {
         push((0..k).map(|_| rng.random_bool(0.5)).collect(), &mut out);
     }
     out
+}
+
+/// Prefer the mover whose shortest path adds fewer new bus groups to this
+/// layer. Count every hop: two paths can share the first bus but need opposite
+/// directions later. The router accounts for occupancy and AOD constraints.
+fn bus_sharing_assignment(
+    from: &Config,
+    options: &[StagePair],
+    rule: &[bool],
+    blocked: &HashSet<u64>,
+    index: &LaneIndex,
+) -> Option<Vec<bool>> {
+    let mut used = HashSet::new();
+    let mut assignment = Vec::with_capacity(options.len());
+    for (&(control, target), &prefer_target) in options.iter().zip(rule) {
+        let (moves_target, path) = [(false, control), (true, target)]
+            .into_iter()
+            .filter_map(|(side, (qid, dst))| {
+                let path = find_path_occupied(from.location_of(qid)?, dst, blocked, index)?;
+                Some((side, path))
+            })
+            .min_by_key(|(side, path)| {
+                let new = path
+                    .iter()
+                    .filter(|lane| !used.contains(&GroupKey::of(lane)))
+                    .count();
+                (new, path.len(), *side != prefer_target)
+            })?;
+        used.extend(path.iter().map(GroupKey::of));
+        assignment.push(moves_target);
+    }
+    Some(assignment)
 }
 
 // ── Helpers ───────────────────────────────────────────────────────
@@ -566,10 +599,8 @@ use std::sync::Arc;
 /// [`NoHomeOptions::mover_selection`] picks which:
 ///
 /// - [`MoverSelection::Rule`]: a fixed per-pair rule, routed once.
-/// - [`MoverSelection::Ranked`] (the default): every candidate mover
-///   assignment (up to [`NoHomeOptions::max_mover_candidates`]) is planned
-///   with Push and Rotate; the best-ranked candidate and the rule's are
-///   routed, and the ranked pick is kept only if it takes fewer layers.
+/// - [`MoverSelection::Ranked`] (the default): compare the rule, the best
+///   Push and Rotate plan and a bus-sharing assignment by routed depth.
 /// - [`MoverSelection::RouteAll`]: every candidate is routed and the one
 ///   with the fewest layers kept.
 ///
@@ -698,7 +729,7 @@ pub(crate) fn solve_nohome(
     // can be placed.
     let cz_target_candidates = |from: &Config| -> Option<CzCandidates> {
         let rule_only = nohome_opts.mover_selection == MoverSelection::Rule;
-        let mut options: Vec<((u32, LocationAddr), (u32, LocationAddr))> = Vec::new();
+        let mut options: Vec<StagePair> = Vec::new();
         let mut rule: Vec<bool> = Vec::new();
         let mut unpartnered: Vec<StagePair> = Vec::new();
         for &(c, t) in cz_pairs {
@@ -713,6 +744,14 @@ pub(crate) fn solve_nohome(
             rule.push(c_addr.word_id != t_addr.word_id && index.is_home_position(&t_addr));
         }
 
+        let bus_choice = if nohome_opts.mover_selection == MoverSelection::Ranked
+            && options.len() > 1
+            && nohome_opts.max_mover_candidates > 1
+        {
+            bus_sharing_assignment(from, &options, &rule, &blocked_set, index)
+        } else {
+            None
+        };
         let assignments = match nohome_opts.mover_selection {
             MoverSelection::Rule => vec![rule],
             MoverSelection::Ranked | MoverSelection::RouteAll => {
@@ -722,7 +761,9 @@ pub(crate) fn solve_nohome(
 
         let mut candidates = Vec::with_capacity(assignments.len());
         let mut has_rule = false;
-        for (n, assignment) in assignments.iter().enumerate() {
+        let mut shared = None;
+        let mut sample_len = 0;
+        for (n, assignment) in assignments.iter().chain(&bus_choice).enumerate() {
             let mut chosen: HashMap<u32, LocationAddr> = HashMap::with_capacity(cz_pairs.len());
             for (&moves_target, &(move_c, move_t)) in assignment.iter().zip(&options) {
                 let (qid, dst) = if moves_target { move_t } else { move_c };
@@ -760,7 +801,17 @@ pub(crate) fn solve_nohome(
                     continue;
                 }
             }
-            has_rule |= n == 0;
+            if n == assignments.len() {
+                // The bus choice passed the same staging checks as the sample.
+                if let Some(i) = candidates.iter().position(|t| t == &target) {
+                    shared = Some(i);
+                    continue;
+                }
+                shared = Some(candidates.len());
+            } else {
+                has_rule |= n == 0;
+                sample_len += 1;
+            }
             candidates.push(target);
         }
         if candidates.is_empty() {
@@ -769,6 +820,8 @@ pub(crate) fn solve_nohome(
         Some(CzCandidates {
             targets: candidates,
             has_rule,
+            sample_len,
+            shared,
         })
     };
 
@@ -782,6 +835,8 @@ pub(crate) fn solve_nohome(
         let CzCandidates {
             targets: candidates,
             has_rule,
+            sample_len,
+            mut shared,
         } = cands;
         let route = |target: &[(u32, LocationAddr)]| {
             solve_with_engine(
@@ -796,11 +851,11 @@ pub(crate) fn solve_nohome(
         };
         // Push and Rotate's plan length for each candidate `Ranked` planned.
         let mut scores: Vec<Option<f64>> = vec![None; candidates.len()];
-        // The routing order, the rule's candidate always first, and whether
-        // one routed candidate is enough.
-        let (order, first_solve_wins): (Vec<usize>, bool) = match nohome_opts.mover_selection {
-            MoverSelection::Rule => (vec![0], true),
-            MoverSelection::RouteAll => ((0..candidates.len()).collect(), false),
+        // Route the leading choices even if the first succeeds. The rest
+        // are fallbacks if none of those choices routes.
+        let (mut order, required): (VecDeque<usize>, usize) = match nohome_opts.mover_selection {
+            MoverSelection::Rule => (VecDeque::from([0]), 1),
+            MoverSelection::RouteAll => ((0..candidates.len()).collect(), candidates.len()),
             MoverSelection::Ranked => {
                 let plan_opts = SolveOptions {
                     strategy: Strategy::PushRotate,
@@ -808,7 +863,7 @@ pub(crate) fn solve_nohome(
                     ..opts.clone()
                 };
                 let mut planned: Vec<(usize, usize)> = Vec::new();
-                for (i, target) in candidates.iter().enumerate() {
+                for (i, target) in candidates[..sample_len].iter().enumerate() {
                     let plan = solve_with_engine(
                         engine,
                         &plan_opts,
@@ -824,22 +879,16 @@ pub(crate) fn solve_nohome(
                     }
                 }
                 planned.sort_unstable();
-                if has_rule {
-                    // When Push and Rotate ranks the rule's candidate first,
-                    // routing it alone is enough. Otherwise the rule's
-                    // candidate is routed too, so the ranked pick is kept
-                    // only if it routes in fewer layers: ranking never does
-                    // worse than the rule.
-                    let rule_ranked_first = planned.first().is_some_and(|&(_, i)| i == 0);
-                    let mut order = vec![0];
-                    order.extend(planned.into_iter().map(|(_, i)| i).filter(|&i| i != 0));
-                    (order, rule_ranked_first)
-                } else if planned.is_empty() {
-                    // No rule's candidate to fall back on, and nothing
-                    // ranked: try them in order.
-                    ((0..candidates.len()).collect(), true)
+                let mut order: VecDeque<_> = planned.into_iter().map(|(_, i)| i).collect();
+                if has_rule && order.front() != Some(&0) {
+                    order.retain(|&i| i != 0);
+                    order.push_front(0);
+                    (order, 2)
+                } else if order.is_empty() {
+                    // No rule and no plan. Try the sample in generation order.
+                    ((0..sample_len).collect(), 1)
                 } else {
-                    (planned.into_iter().map(|(_, i)| i).collect(), true)
+                    (order, 1)
                 }
             }
         };
@@ -850,7 +899,15 @@ pub(crate) fn solve_nohome(
         let mut first_failure: Option<SolveResult> = None;
         let mut any_budget = false;
         let mut attempts = Vec::with_capacity(order.len());
-        for i in order {
+        // Compare the bus choice last, even when the rule ranked first.
+        // If already tried during ranking, never route it twice.
+        while attempts.len() < nohome_opts.max_mover_candidates.max(1) {
+            let Some(i) = order.pop_front().or_else(|| shared.take()) else {
+                break;
+            };
+            if shared == Some(i) {
+                shared = None;
+            }
             let result = route(&candidates[i])?;
             expanded = expanded.saturating_add(result.nodes_expanded);
             generated = generated.saturating_add(result.nodes_generated);
@@ -869,26 +926,14 @@ pub(crate) fn solve_nohome(
                 {
                     best = Some((i, result));
                 }
-                // `Ranked` stops at its ranked pick: the first routed
-                // candidate other than the rule's, or the rule's itself when
-                // it was ranked first.
-                let is_rule = has_rule && i == 0;
-                if nohome_opts.mover_selection == MoverSelection::Ranked
-                    && (!is_rule || first_solve_wins)
-                {
-                    break;
-                }
             } else {
                 any_budget |= result.status == SolveStatus::BudgetExceeded;
-                // `Ranked` holding the rule's plan compares it with the
-                // ranked pick alone: a pick that fails to route ends the phase
-                // rather than sending it down the ranked list.
-                if nohome_opts.mover_selection == MoverSelection::Ranked && best.is_some() {
-                    break;
-                }
                 if first_failure.is_none() {
                     first_failure = Some(result);
                 }
+            }
+            if best.is_some() && attempts.len() >= required {
+                order.clear();
             }
         }
         let (chosen, mut result) = match best {
