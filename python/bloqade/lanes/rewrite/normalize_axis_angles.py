@@ -1,5 +1,11 @@
 """Reduce constant ``R`` axis angles mod one turn, so equal angles can share.
 
+**Deprecated since 0.15.0**, with the native ``EliminateRz`` it tidies up
+after, and to be removed in a later release. No pipeline runs it: the pipelines
+replaced ``EliminateRz`` with the move-level ``EliminateLocalRz``, which
+reduces the constant axes it writes mod one turn itself. Constructing
+``NormalizeGateAxisAngles`` warns.
+
 ``EliminateRz`` folds each commuted phase by plain addition, so a qubit that
 sees N ``Rz(0.25)`` layers ends up with axis angles 0.25, 0.5, ... 0.25*N --
 each a distinct ``py.Constant``, growing without bound with circuit depth.
@@ -43,6 +49,7 @@ idempotent.
 from __future__ import annotations
 
 from bloqade.native.dialects import gate as native_gate
+from deprecated import deprecated
 from kirin import ir
 from kirin.dialects import py
 from kirin.rewrite.abc import RewriteResult, RewriteRule
@@ -53,6 +60,14 @@ from bloqade.lanes.utils import constant_float
 __all__ = ["NormalizeGateAxisAngles"]
 
 
+@deprecated(
+    version="0.15.0",
+    reason=(
+        "No pipeline runs it, and the native EliminateRz it tidies up after is "
+        "deprecated too. bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz "
+        "reduces the axes it writes mod one turn itself."
+    ),
+)
 class NormalizeGateAxisAngles(RewriteRule):
     """Rewrite each ``R`` and ``StarR`` axis angle to a representative in [0, 1).
 

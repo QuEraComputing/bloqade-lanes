@@ -6,21 +6,32 @@ from importlib import import_module
 from pathlib import Path
 
 from benchmarks.harness.models import BenchmarkCase
+from benchmarks.kernels._logical import logical_kernel
 from kirin import ir
 
 SIZE_BUCKETS = ("small", "medium", "large")
 _KERNELS_DIR = Path(__file__).parent
 
 
-def _discover_case_kernel(module_name: str, case_id: str) -> ir.Method:
+def _discover_case_kernels(
+    module_name: str, case_id: str
+) -> tuple[ir.Method, ir.Method | None]:
+    """The case's squin kernel, and its ``@logical_kernel`` variant if any."""
     module = import_module(module_name)
-    kernels = [value for value in vars(module).values() if isinstance(value, ir.Method)]
-    if len(kernels) != 1:
+    methods = [value for value in vars(module).values() if isinstance(value, ir.Method)]
+    logical = [method for method in methods if method.dialects is logical_kernel]
+    physical = [method for method in methods if method.dialects is not logical_kernel]
+    if len(physical) != 1:
         raise RuntimeError(
             f"Expected exactly one squin kernel in module '{module_name}' for case "
-            f"'{case_id}', found {len(kernels)}."
+            f"'{case_id}', found {len(physical)}."
         )
-    return kernels[0]
+    if len(logical) > 1:
+        raise RuntimeError(
+            f"Expected at most one @logical_kernel in module '{module_name}' for "
+            f"case '{case_id}', found {len(logical)}."
+        )
+    return physical[0], (logical[0] if logical else None)
 
 
 def _discover_cases_for_bucket(bucket: str) -> tuple[BenchmarkCase, ...]:
@@ -31,13 +42,14 @@ def _discover_cases_for_bucket(bucket: str) -> tuple[BenchmarkCase, ...]:
             continue
         case_id = path.stem
         module_name = f"{__name__}.{bucket}.{case_id}"
-        kernel = _discover_case_kernel(module_name, case_id)
+        kernel, logical = _discover_case_kernels(module_name, case_id)
         cases.append(
             BenchmarkCase(
                 case_id=case_id,
                 kernel=kernel,
                 tags=tuple(case_id.split("_")),
                 logical_initialize="physical" not in case_id,
+                logical_kernel=logical,
             )
         )
     return tuple(cases)

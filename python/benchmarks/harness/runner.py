@@ -32,11 +32,12 @@ from bloqade.lanes.noise_model import (
     generate_simple_noise_model,
 )
 from bloqade.lanes.passes import SequentialPlacePass
+from bloqade.lanes.rewrite.eliminate_local_rz import EliminateLocalRz
 from bloqade.lanes.transform import (
     LogicalNativeToPlace,
     MoveToSquinLogical,
     MoveToSquinPhysical,
-    NativeToPlace,
+    PhysicalNativeToPlace,
     PhysicalPipeline,
     PlaceToMove,
     transversal_rewrites,
@@ -51,7 +52,11 @@ def _squin_to_move(
     logical_initialize: bool,
     transversal_rewrite: bool = False,
 ) -> ir.Method:
-    """Lower a kernel to the move dialect through the logical or generic stage.
+    """Lower a kernel to the move dialect through the logical or physical stage.
+
+    The physical stage is ``PhysicalPipeline``'s, so the kernel's terminal
+    ``measure`` lowers to an ``EndMeasure``; the generic ``NativeToPlace`` has
+    no measurement lowering.
 
     Pass ``transversal_rewrite=True`` (logical only) when the result will go
     through ``transversal_rewrites``: that lowering assumes the Steane
@@ -65,7 +70,7 @@ def _squin_to_move(
     else:
         if transversal_rewrite:
             raise ValueError("transversal_rewrite requires logical_initialize=True")
-        place_mt = NativeToPlace(arch_spec=arch_spec).emit(mt)
+        place_mt = PhysicalNativeToPlace(arch_spec=arch_spec).emit(mt)
     SequentialPlacePass(place_mt.dialects)(place_mt)
     return PlaceToMove(
         layout_heuristic=layout_heuristic,
@@ -233,7 +238,7 @@ class BenchmarkRunner:
         )
 
         move_mt = _squin_to_move(
-            job.case.kernel,
+            job.case.active_kernel,
             layout_heuristic=layout_heuristic,
             placement_strategy=placement_strategy,
             logical_initialize=job.case.logical_initialize,
@@ -271,13 +276,17 @@ class BenchmarkRunner:
         if job.case.logical_initialize:
             placement_strategy = self._build_placement_strategy(job)
             move_mt = _squin_to_move(
-                job.case.kernel,
+                job.case.active_kernel,
                 layout_heuristic=logical_layout.LogicalLayoutHeuristic(),
                 placement_strategy=placement_strategy,
                 logical_initialize=True,
                 transversal_rewrite=True,
             )
             move_mt = transversal_rewrites(move_mt)
+            # As in LogicalPipeline, so the estimate covers the pulses it emits.
+            EliminateLocalRz(move_mt.dialects, arch_spec=get_physical_arch_spec())(
+                move_mt
+            )
             # aggressive_unroll is required so the broadcasted state-prep loops
             # (ilist.map/foldl in the init kernels) are fully unrolled; otherwise
             # FidelityAnalysis cannot resolve the per-qubit noise channels behind
@@ -312,7 +321,7 @@ class BenchmarkRunner:
             arch_spec=arch_spec,
             layout_heuristic=layout_heuristic,
             placement_strategy=placement_strategy,
-        ).emit(job.case.kernel)
+        ).emit(job.case.active_kernel)
         physical_squin = MoveToSquinPhysical(
             arch_spec=arch_spec,
             noise_model=generate_simple_noise_model(),
