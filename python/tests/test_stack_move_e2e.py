@@ -98,7 +98,7 @@ def test_realistic_cz_sandwich_runs_end_to_end():
     CZ-sandwich patterns, measure, extract results at the original
     filled word_ids, return the extracted 4-element array.
 
-    Program layout (bus IDs from the qlue 19-bus logical spec):
+    Program layout (bus IDs from the 19-bus Gemini logical spec):
 
     1. Initial fill: 4 atoms at zone 0, site 0, words 0/2/4/6 (atoms
        0/1/2/3 respectively).
