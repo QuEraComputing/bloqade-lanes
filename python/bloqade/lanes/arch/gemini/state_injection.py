@@ -3,7 +3,7 @@
 On Gemini hardware a logical qubit is prepared by *state injection*: a single
 physical qubit is rotated into the requested state and then encoded into the
 Steane [[7,1,3]] code by a fixed pulse schedule. The pulse kernel that does
-this (``state_injection_init`` in ``qlue``) is parameterised by, for each of
+this (``state_injection_init``) is parameterised by, for each of
 the two interleaved column groups of the Gemini grid, a ``y_mask`` selecting
 the active rows plus per-row ``axis_angle`` / ``rotation_angle`` lists, and by
 one shared CZ top-hat window.

@@ -81,7 +81,11 @@ def test_coordinated_movers_improve_mixed_control_directions(return_moves):
 
 
 def test_default_ranked_router_improves_irregular_blocks():
-    before = state((L(0, 0), L(4, 1), L(2, 0), L(2, 2)))
+    # Both blocks straddle words. Since the default NoHome router started
+    # choosing CZ directions by routed depth (#1209), simpler irregular layouts
+    # route equally well without block preferences; this one still needs them
+    # (5 move layers without, 4 with).
+    before = state((L(4, 6), L(6, 0), L(4, 0), L(2, 1)))
     baseline = strategy(candidates=0).cz_placements(before, (0, 3), (2, 1))
     aware = strategy()
     result = aware.cz_placements(before, (0, 3), (2, 1))

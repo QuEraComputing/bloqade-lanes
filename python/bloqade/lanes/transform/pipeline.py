@@ -7,13 +7,11 @@ from kirin import passes, rewrite
 from kirin.ir.method import Method
 
 from bloqade.lanes.analysis import layout, placement
-from bloqade.lanes.analysis.placement import PalindromePlacementStrategy
 from bloqade.lanes.arch.gemini.logical import get_arch_spec as get_logical_arch_spec
 from bloqade.lanes.arch.gemini.logical.upstream import steane7_transversal_map
 from bloqade.lanes.arch.gemini.physical import get_arch_spec as get_physical_arch_spec
 from bloqade.lanes.arch.spec import ArchSpec
 from bloqade.lanes.heuristics.logical.layout import LogicalLayoutHeuristic
-from bloqade.lanes.heuristics.logical.placement import LogicalPlacementStrategyNoHome
 from bloqade.lanes.heuristics.physical.layout import (
     PhysicalLayoutHeuristicGraphPartitionCenterOut,
 )
@@ -149,6 +147,19 @@ class LogicalPipeline:
     instances only when you need a fully custom heuristic or strategy; in that
     case the caller is responsible for arch-spec consistency.
 
+    The default placement strategy is the one ``PhysicalPipeline`` uses
+    (:func:`~bloqade.lanes.heuristics.physical.movement.make_physical_placement_strategy`),
+    built on ``arch_spec``. To get the previous default, build it on the same
+    spec you give the pipeline (``LogicalPlacementStrategyNoHome()`` alone uses
+    the bundled logical spec, so a custom ``arch_spec`` would not match)::
+
+        LogicalPipeline(
+            arch_spec=spec,
+            placement_strategy=PalindromePlacementStrategy(
+                inner=LogicalPlacementStrategyNoHome(arch_spec=spec)
+            ),
+        )
+
     For exhaustive Gemini Logical initial placement, opt in with
     ``LogicalPipeline(layout_heuristic=LogicalLayoutHeuristicMinMoveTime())``.
     This minimizes a greedy estimate of transport time, including pickup/drop
@@ -190,9 +201,12 @@ class LogicalPipeline:
         differs from the pipeline's ``arch_spec``.
         """
         if self.placement_strategy is None:
-            return PalindromePlacementStrategy(
-                inner=LogicalPlacementStrategyNoHome(arch_spec=self.arch_spec)
-            )
+            # The same factory as PhysicalPipeline: NoHome under palindrome,
+            # backed by the Rust solver. Nothing in it is specific to the
+            # physical spec, and its CZ phase compares several mover choices
+            # by routed depth where LogicalPlacementStrategyNoHome applies one
+            # fixed rule per pair.
+            return make_physical_placement_strategy(arch_spec=self.arch_spec)
         if self.placement_strategy.arch_spec != self.arch_spec:
             warnings.warn(
                 "LogicalPipeline.placement_strategy was constructed with a different "

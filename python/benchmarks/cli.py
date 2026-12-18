@@ -53,6 +53,7 @@ def main() -> int:
                 # Bound-on coverage is tracked on the logical suite only; see
                 # `default_strategy_configs` for why not on physical.
                 include_completion_bound=True,
+                include_logical_pipeline=True,
             )
         )
     else:
