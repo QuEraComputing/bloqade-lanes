@@ -19,8 +19,10 @@ semantics of its own.
 
 **The analysis decides; the rewrite only applies.** Everything the rewrite
 needs is recorded here, before any IR changes: the groups each ``R`` gate
-splits into (:attr:`PhaseFrameAnalysis.gates`) and the ``LocalRz`` to re-emit
-before a statement (:attr:`PhaseFrameAnalysis.drains`). A drain changes every
+splits into (:attr:`PhaseFrameAnalysis.gates`), the ``R`` gates by a whole
+number of turns it deletes (:attr:`PhaseFrameAnalysis.identities`), and the
+``LocalRz`` to re-emit before a statement (:attr:`PhaseFrameAnalysis.drains`).
+A drain changes every
 frame after it, so the policy that chooses one
 (:class:`~.policy.FrameConflictPolicy`) is consulted here, in program order,
 rather than by the rewrite afterwards.
@@ -156,6 +158,10 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
     """``LocalRz`` / ``GlobalRz`` folded into a frame, which the rewrite
     deletes. One past a barrier the atom analysis could not follow is not."""
 
+    identities: set[ir.Statement] = field(init=False)
+    """``LocalR`` / ``GlobalR`` by a whole number of turns, which the rewrite
+    deletes. The frame passes through them untouched."""
+
     stored: PhaseFrame | PhaseFrameUntracked = field(init=False)
     """The frame of the last stored state, mirroring
     ``AtomInterpreter.current_state`` so a ``move.Load`` resumes from the right
@@ -167,6 +173,7 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         self.barriers = {}
         self.conflicts = {}
         self.absorbed = set()
+        self.identities = set()
         self.stored = PhaseFrame()
         return super().initialize()
 
@@ -342,10 +349,25 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         before: PhaseFrame,
         groups: tuple[FrameGroup, ...],
     ) -> PhaseFrame:
-        """Absorb ``before`` into ``node``'s axis, splitting or draining on conflict."""
+        """Absorb ``before`` into ``node``'s axis, splitting or draining on conflict.
+
+        A ``LocalR`` or ``GlobalR`` by a whole number of turns is ``-1`` on
+        each atom it touches, a global phase, whatever its axis: it is recorded
+        for deletion instead, so a conflict on it never splits pulses that do
+        nothing. ``StarR`` is left alone: its angle is logical, and the pulses
+        the transversal rewrite makes of it need not be whole turns.
+        """
         self.drains.pop(node, None)
         self.conflicts.pop(node, None)
         self.gates.pop(node, None)
+        self.identities.discard(node)
+
+        if (
+            isinstance(node, (move.LocalR, move.GlobalR))
+            and Phase.of(node.rotation_angle).is_zero
+        ):
+            self.identities.add(node)
+            return before
 
         if len(groups) == 1:
             if not groups[0].phase.is_zero:
@@ -361,10 +383,20 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
             return before
 
         # Drain the addressed atoms' phases. They are then all zero, so the
-        # gate runs exactly as written.
-        drained = tuple(group for group in groups if not group.phase.is_zero)
-        self.drains[node] = drained
+        # gate runs exactly as written. An empty site has no phase to drain,
+        # so it is left out of the drain's LocalRz.
         atoms = self.atoms_of(node.current_state, node)
+        drained = tuple(
+            FrameGroup(group.phase, occupied)
+            for group in groups
+            if not group.phase.is_zero
+            and (
+                occupied := tuple(
+                    loc for loc in group.locations if atoms.get_qubit(loc) is not None
+                )
+            )
+        )
+        self.drains[node] = drained
         return before.drop(
             self.atoms_at(atoms, (loc for group in drained for loc in group.locations))
         )

@@ -1072,3 +1072,153 @@ def test_a_program_that_resumes_atoms_it_never_filled_keeps_its_rz():
         _statevector(_called_with(_fills_then_calls, _resumes_the_callers_atoms)),
         _statevector(_called_with(_fills_then_calls, rewritten)),
     )
+
+
+# --- R gates by a whole number of turns --------------------------------------
+
+
+def _whole_turns(mt: ir.Method) -> list:
+    """``R`` gates whose literal rotation is a whole number of turns."""
+    return [
+        stmt
+        for stmt in _stmts(mt, (move.LocalR, move.GlobalR))
+        if isinstance(stmt.rotation_angle.owner, py.Constant)
+        and _const(stmt.rotation_angle) % 1 == 0
+    ]
+
+
+def _whole_turn_between_conflicting_frames(turns: float, gate: str) -> ir.Method:
+    """A whole-turn ``R`` on two atoms whose phases disagree, then one that
+    is not a whole turn on the same two atoms."""
+    if gate == "local":
+
+        @kernel
+        def main():
+            s0 = move.load()
+            s1 = move.fill(s0, location_addresses=(A, B))
+            s2 = move.local_r(s1, 0.0, 0.25, location_addresses=(A, B))
+            s3 = move.local_rz(s2, 0.125, location_addresses=(B,))
+            s4 = move.local_r(s3, 0.3, turns, location_addresses=(A, B))
+            s5 = move.local_r(s4, 0.0, 0.25, location_addresses=(A, B))
+            move.store(s5)
+
+    else:
+
+        @kernel
+        def main():
+            s0 = move.load()
+            s1 = move.fill(s0, location_addresses=(A, B))
+            s2 = move.local_r(s1, 0.0, 0.25, location_addresses=(A, B))
+            s3 = move.local_rz(s2, 0.125, location_addresses=(B,))
+            s4 = move.global_r(s3, 0.3, turns)
+            s5 = move.local_r(s4, 0.0, 0.25, location_addresses=(A, B))
+            move.store(s5)
+
+    return main
+
+
+@pytest.mark.parametrize("gate", ["local", "global"])
+@pytest.mark.parametrize("turns", [0.0, 1.0, -2.0])
+def test_a_whole_turn_r_is_deleted_and_the_frame_passes_through(turns, gate):
+    """``R(phi, n)`` is ``-1`` on each atom it touches for any axis, so the
+    pass deletes it instead of splitting it over the two phases. The frame
+    reaches the next ``R`` unchanged, which is the only conflict the policy
+    sees."""
+    original = _whole_turn_between_conflicting_frames(turns, gate)
+    policy = _MixedPolicy()
+    rewritten = _rewrite(original, policy=policy)
+
+    assert len(_whole_turns(original)) == 1
+    assert not _whole_turns(rewritten)
+    assert len(policy.seen) == 1
+    _assert_exact(original, rewritten)
+
+
+def test_a_whole_turn_star_r_is_kept():
+    """A ``StarR`` angle is logical: the pulses the transversal rewrite makes
+    of it need not be whole turns, so it is not deleted."""
+
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A,))
+        s2 = move.star_r(s1, 0.0, 1.0, location_addresses=(A,), qubit_indices=(0, 2, 4))
+        move.store(s2)
+
+    rewritten = _rewrite(main)
+    assert len(_stmts(rewritten, move.StarR)) == 1
+
+
+@kernel
+def _r_by_an_unknown_angle(theta: float):
+    s0 = move.load()
+    s1 = move.fill(s0, location_addresses=(A,))
+    s2 = move.local_r(s1, 0.0, theta, location_addresses=(A,))
+    move.store(s2)
+
+
+def test_an_r_by_an_unknown_angle_is_kept():
+    rewritten = _rewrite(_r_by_an_unknown_angle)
+    assert len(_stmts(rewritten, move.LocalR)) == 1
+
+
+# --- R gates that reach an empty site ----------------------------------------
+
+EMPTY = move.LocationAddress(4, 0)
+
+
+def _r_reaching_an_empty_site(phased: move.LocationAddress) -> ir.Method:
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A, B))
+        s2 = move.local_r(s1, 0.0, 0.25, location_addresses=(A, B))
+        s3 = move.local_rz(s2, 0.125, location_addresses=(phased,))
+        s4 = move.local_r(s3, 0.0, 0.25, location_addresses=(EMPTY, A, B))
+        move.store(s4)
+
+    return main
+
+
+@pytest.mark.parametrize("config", ["split", "drain"])
+@pytest.mark.parametrize("phased", [A, B], ids=["first-site", "last-site"])
+def test_an_r_reaching_an_empty_site_is_rewritten_exactly(phased, config):
+    """An empty site joins the first group of a split, and a pulse there does
+    nothing. The lowering used to drop a local gate with any empty site,
+    which made the original gate a no-op and its split a real gate. A drain
+    must not address the empty site either: there is no phase there."""
+    original = _r_reaching_an_empty_site(phased)
+    rewritten = _rewrite(original, **_CONFIGS[config])
+
+    _assert_exact(original, rewritten)
+    assert all(
+        EMPTY not in rz.location_addresses for rz in _stmts(rewritten, move.LocalRz)
+    )
+
+
+# --- Store cleanup -----------------------------------------------------------
+
+
+@kernel
+def _stores_the_input_then_the_rz():
+    s0 = move.load()
+    s1 = move.fill(s0, location_addresses=(A,))
+    s1 = move.local_r(s1, 0.0, 0.25, location_addresses=(A,))
+    s2 = move.local_rz(s1, 0.125, location_addresses=(A,))
+    move.store(s1)
+    move.store(s2)
+    s3 = move.local_r(move.load(), 0.0, 0.25, location_addresses=(A,))
+    move.store(s3)
+
+
+def test_a_store_of_the_rz_after_one_of_its_input_goes_exactly():
+    """Once the Rz is gone, ``s2`` is ``s1``, so ``Store(s2)`` repeats the
+    ``Store(s1)`` before it and is deleted. The ``Load`` still resumes the
+    frame after the Rz: frames come from the analysis of the original program,
+    where ``Store(s2)`` was last, and the ``R`` after the ``Load`` is shifted
+    by it."""
+    rewritten = _rewrite(_stores_the_input_then_the_rz)
+
+    assert not _stmts(rewritten, move.LocalRz)[:-1]  # only the residual
+    assert len(_stmts(rewritten, move.Store)) == 2
+    _assert_exact(_stores_the_input_then_the_rz, rewritten)

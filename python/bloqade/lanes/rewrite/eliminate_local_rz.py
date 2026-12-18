@@ -16,6 +16,10 @@ rather than left behind. And frames are keyed by atom, following each one
 through ``move.Move``, so the identity holds on the atoms the hardware
 actually pulses.
 
+An ``R`` by a whole number of turns is ``-1`` on each atom it touches, a
+global phase, so the pass deletes a ``LocalR`` or ``GlobalR`` whose angle is a
+literal whole number of turns rather than shift or split it.
+
 The work is split three ways. ``PhaseFrameAnalysis`` computes the frame on
 every ``State`` value and, in program order, asks a ``FrameConflictPolicy``
 what to do wherever an ``R`` gate's atoms disagree: split the gate into one
@@ -284,8 +288,10 @@ class EliminateLocalRz(passes.Pass):
                 self._drain_before(stmt, drained)
                 changed = True
 
-            if stmt in analysis.absorbed:
-                assert isinstance(stmt, (move.LocalRz, move.GlobalRz))
+            if stmt in analysis.absorbed or stmt in analysis.identities:
+                assert isinstance(
+                    stmt, (move.LocalRz, move.GlobalRz, move.LocalR, move.GlobalR)
+                )
                 self._delete_state_stmt(stmt)
                 changed = True
             elif (groups := analysis.gates.get(stmt)) is not None:

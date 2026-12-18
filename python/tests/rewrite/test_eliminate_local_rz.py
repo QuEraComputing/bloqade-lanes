@@ -10,6 +10,7 @@ original up to a global phase.
 
 from __future__ import annotations
 
+import math
 import warnings
 
 import bloqade.squin as squin
@@ -19,7 +20,7 @@ from bloqade.decoders.dialects import annotate
 from bloqade.pyqrack.device import StackMemorySimulator
 from kirin import interp, ir
 from kirin.decl import statement
-from kirin.dialects import cf, func, py
+from kirin.dialects import cf, func, ilist, py
 from kirin.lowering.python.binding import wraps
 
 from bloqade.lanes.analysis.phase_frame import DrainConflicts, PhaseFrameError
@@ -578,6 +579,27 @@ def test_physical_pipeline_emits_no_rz():
         return squin.broadcast.measure(q)
 
     assert _no_rz(PhysicalPipeline().emit(main, no_raise=False))
+
+
+def test_physical_pipeline_emits_no_whole_turn_pulse():
+    """``u3(0, 0, pi/2)`` decomposes to an Rz and a zero-angle ``R``. The
+    pass deletes the ``R`` rather than split it over the two phases q[0] and
+    q[1] then carry."""
+
+    @squin.kernel
+    def main():
+        q = squin.qalloc(3)
+        squin.rz(0.6, q[0])
+        squin.broadcast.u3(0.0, 0.0, math.pi / 2, ilist.IList([q[0], q[1]]))
+        squin.broadcast.h(ilist.IList([q[0], q[1]]))
+        return squin.broadcast.measure(q)
+
+    mt = PhysicalPipeline().emit(main, no_raise=False)
+    rotations = [
+        _const(stmt.rotation_angle) % 1
+        for stmt in _stmts(mt, (move.LocalR, move.GlobalR))
+    ]
+    assert rotations and 0 not in rotations
 
 
 @squin.kernel(typeinfer=True, fold=True)

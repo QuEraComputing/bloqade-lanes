@@ -59,10 +59,12 @@ class PhysicalPipeline:
     one terminal measure covering all allocated qubits, and that no statement
     the no-cloning analysis covers names the same qubit twice.
 
-    The emitted program has no ``LocalRz`` or ``GlobalRz``: ``EliminateLocalRz``
-    commutes every Z rotation into the axis of a later ``R`` and drops what is
-    left at measurement. ``frame_conflict_policy`` decides what happens to an
-    ``R`` whose atoms carry different phases (split it, by default).
+    ``EliminateLocalRz`` commutes every Z rotation into the axis of a later
+    ``R`` and drops what is left at measurement. ``frame_conflict_policy``
+    decides what happens to an ``R`` whose atoms carry different phases. The
+    default, ``SplitConflicts``, splits it, and the emitted program then has no
+    ``LocalRz`` or ``GlobalRz``. ``DrainConflicts`` instead re-emits the
+    conflicting phases as ``LocalRz`` before the gate.
 
     ``arch_spec`` is the single source of truth: when ``layout_heuristic`` or
     ``placement_strategy`` are ``None`` (the default), they are constructed in
@@ -175,12 +177,14 @@ class LogicalPipeline:
     and palindrome returns, using minimum-time paths and legal parallel batches;
     it may take substantially longer than the default greedy layout.
 
-    The emitted program has no ``LocalRz`` or ``GlobalRz``: ``EliminateLocalRz``
-    commutes every Z rotation into the axis of a later ``R``. With
-    ``transversal_rewrite`` it runs on the physical program, so it also absorbs
-    the STAR gadget's ``LocalRz`` on part of a block; ``frame_conflict_policy``
-    decides what happens to an ``R`` whose atoms then carry different phases
-    (split it, by default).
+    ``EliminateLocalRz`` commutes every Z rotation into the axis of a later
+    ``R``. With ``transversal_rewrite`` it runs on the physical program, so it
+    also absorbs the STAR gadget's ``LocalRz`` on part of a block.
+    ``frame_conflict_policy`` decides what happens to an ``R`` whose atoms then
+    carry different phases. The default, ``SplitConflicts``, splits it, and the
+    emitted program then has no ``LocalRz`` or ``GlobalRz``.
+    ``DrainConflicts`` instead re-emits the conflicting phases as ``LocalRz``
+    before the gate.
     """
 
     arch_spec: ArchSpec = field(default_factory=get_logical_arch_spec)
