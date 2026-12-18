@@ -2,6 +2,11 @@
 
 Bloqade Lanes is a component of QuEra's Neutral Atom SDK. It compiles quantum circuits down to physical atom movement instructions for neutral atom quantum processors.
 
+For the [compilation guide](https://bloqade.quera.com/docs/compile/),
+[zone diagrams](https://bloqade.quera.com/docs/compile/defining-architectures/zone-centric-concepts/)
+and [Python API](https://bloqade.quera.com/docs/reference/bloqade/stable/generated/bloqade/lanes/),
+see the Bloqade documentation.
+
 ## What's in this book
 
 - **[Architecture Specification](arch/archspec.md)** — the `ArchSpec` JSON format that defines device topology, transport buses, zones, and AOD paths
