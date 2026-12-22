@@ -1,13 +1,13 @@
 from collections.abc import Iterator, Sequence
 from typing import Any, Literal, TypeVar
 
-from bloqade.rewrite.passes import AggressiveUnroll
 from kirin import ir, rewrite
 from kirin.dialects import debug, ilist
 
 from bloqade import qubit, squin
 from bloqade.lanes.bytecode.encoding import LaneAddress, LocationAddress
 from bloqade.lanes.passes import TransversalRewritePass
+from bloqade.lanes.rewrite.lean_unroll import LeanUnroll
 
 from .rewrite import RewriteFill, RewriteInitialize, RewriteMoves
 from .stmts import dialect
@@ -319,9 +319,7 @@ def steane7_initialize_with_noise(
 
         debug.info("End Steane7 Noisy Initialize")
 
-    AggressiveUnroll(noisy_initialize_broadcast.dialects).fixpoint(
-        noisy_initialize_broadcast
-    )
+    LeanUnroll(noisy_initialize_broadcast.dialects).fixpoint(noisy_initialize_broadcast)
     return steane7_initialize_broadcast, noisy_initialize_broadcast
 
 

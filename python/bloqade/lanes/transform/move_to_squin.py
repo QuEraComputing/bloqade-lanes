@@ -12,6 +12,7 @@ from bloqade.lanes.analysis import atom
 from bloqade.lanes.arch.spec import ArchSpec
 from bloqade.lanes.dialects import move
 from bloqade.lanes.rewrite import move2squin
+from bloqade.lanes.rewrite.lean_unroll import LeanUnroll
 from bloqade.lanes.rewrite.move2squin import (
     LogicalInitKernel as LogicalInitKernel,
     LogicalNoiseModelABC as LogicalNoiseModelABC,
@@ -85,7 +86,7 @@ class MoveToSquinBase(abc.ABC):
         rewrite.Walk(rewrite.Chain(*rules)).rewrite(main.code)
 
         if self.aggressive_unroll:
-            agg.AggressiveUnroll(main.dialects, no_raise=no_raise).fixpoint(main)
+            LeanUnroll(main.dialects, no_raise=no_raise).fixpoint(main)
         else:
             agg.Fold(main.dialects, no_raise=no_raise)(main)
 

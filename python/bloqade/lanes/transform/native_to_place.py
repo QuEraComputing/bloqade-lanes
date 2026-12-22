@@ -6,7 +6,6 @@ import bloqade.qubit as squin_qubit
 from bloqade.analysis.validation.simple_nocloning import FlatKernelNoCloningValidation
 from bloqade.native.dialects import gate as native_gate
 from bloqade.native.upstream.squin2native import SquinToNative
-from bloqade.rewrite.passes import AggressiveUnroll
 from bloqade.rewrite.passes.callgraph import CallGraphPass
 from bloqade.squin.rewrite.non_clifford_to_U3 import RewriteNonCliffordToU3
 from kirin import passes, rewrite
@@ -21,6 +20,7 @@ from bloqade.lanes.dialects.arch import BindArchSpec
 from bloqade.lanes.rewrite import circuit2place, clifford2native
 from bloqade.lanes.rewrite.eliminate_rz import EliminateRz
 from bloqade.lanes.rewrite.initialize import _RewriteU3ToInitialize
+from bloqade.lanes.rewrite.lean_unroll import LeanUnroll
 from bloqade.lanes.rewrite.normalize_axis_angles import NormalizeGateAxisAngles
 from bloqade.lanes.rewrite.steane_transversal import (
     RewriteSteaneStarRAxisConvention,
@@ -58,13 +58,13 @@ class NativeToPlaceBase:
       logical subclass appends the Steane transversal adjoint swap.
 
     * ``_post_unroll_rules(no_raise)`` — rules applied to the flat native IR, after
-      ``AggressiveUnroll`` and after every validator, in the only window where
+      ``LeanUnroll`` and after every validator, in the only window where
       the program is a flat block of ``native.gate`` statements.  Returned
       pre-wrapped in their traversal, as ``_squin_clifford_rules`` are.
       Default is no rules.  Logical subclass runs ``EliminateRz``, commuting
       ``Rz`` phase into later ``R`` gates instead of emitting it.
 
-    * ``_post_unroll_validation(out)`` — called after ``AggressiveUnroll``,
+    * ``_post_unroll_validation(out)`` — called after ``LeanUnroll``,
       before ``ScfToCfRule``.  Default is a no-op.  Physical subclass runs
       ``PhysicalTerminalMeasurementValidation`` and
       ``FlatKernelNoCloningValidation``.
@@ -104,7 +104,7 @@ class NativeToPlaceBase:
         """Rules applied to the flat native IR, after unrolling.
 
         This is the only window where the program is a flat block of
-        ``native.gate`` statements: ``AggressiveUnroll`` has run, and
+        ``native.gate`` statements: ``LeanUnroll`` has run, and
         ``RewritePlaceOperations`` has not. Default is no rules.
 
         Rules are returned **already wrapped** in whatever traversal they
@@ -134,7 +134,7 @@ class NativeToPlaceBase:
 
         if self.arch_spec is not None:
             # Bind arch_spec on every arch-resolved statement (Loc, CzPartner) reachable
-            # so const-prop resolves them during AggressiveUnroll.
+            # so const-prop resolves them during LeanUnroll.
             CallGraphPass(out.dialects, rewrite.Walk(BindArchSpec(self.arch_spec)))(out)
 
         if squin_clifford_rules := self._squin_clifford_rules():
@@ -145,7 +145,7 @@ class NativeToPlaceBase:
             )(out)
 
         out = SquinToNative().emit(out, no_raise=no_raise)
-        AggressiveUnroll(out.dialects, no_raise=no_raise).fixpoint(out)
+        LeanUnroll(out.dialects, no_raise=no_raise).fixpoint(out)
 
         self._post_unroll_validation(out, no_raise)
 
@@ -236,7 +236,7 @@ class PhysicalNativeToPlace(NativeToPlaceBase):
         # No-cloning runs here, on the flat native IR, rather than on the
         # source kernel as LogicalNativeToPlace does: the upstream pass only
         # sees gates in a flat kernel, and a plain @squin.kernel keeps every
-        # gate behind a stdlib invoke until AggressiveUnroll. It covers native
+        # gate behind a stdlib invoke until LeanUnroll. It covers native
         # R/Rz/CZ through the impls bloqade-circuit registers for them
         # (QuEraComputing/bloqade-circuit#926), plus the squin statements that
         # survive SquinToNative, i.e. noise channels.
