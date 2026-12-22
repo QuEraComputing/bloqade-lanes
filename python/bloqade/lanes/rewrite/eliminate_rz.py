@@ -1,6 +1,6 @@
 """EliminateRz: remove ``Rz`` from native-dialect programs by phase commutation.
 
-**Deprecated since 0.15.0**, and to be removed in a later release. No
+**Deprecated since 0.14.1**, and to be removed in a later release. No
 pipeline runs it: ``LogicalPipeline`` and ``PhysicalPipeline`` commute ``Rz``
 on the move program instead, with
 ``bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz``, whose frames are
@@ -94,7 +94,7 @@ class EliminateRzError(ir.ValidationError):
 
 
 @deprecated(
-    version="0.15.0",
+    version="0.14.1",
     reason=(
         "No pipeline runs it. Run "
         "bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz on the move "

@@ -1,6 +1,6 @@
 """Reduce constant ``R`` axis angles mod one turn, so equal angles can share.
 
-**Deprecated since 0.15.0**, with the native ``EliminateRz`` it tidies up
+**Deprecated since 0.14.1**, with the native ``EliminateRz`` it tidies up
 after, and to be removed in a later release. No pipeline runs it: the pipelines
 replaced ``EliminateRz`` with the move-level ``EliminateLocalRz``, which
 reduces the constant axes it writes mod one turn itself. Constructing
@@ -61,7 +61,7 @@ __all__ = ["NormalizeGateAxisAngles"]
 
 
 @deprecated(
-    version="0.15.0",
+    version="0.14.1",
     reason=(
         "No pipeline runs it, and the native EliminateRz it tidies up after is "
         "deprecated too. bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz "
