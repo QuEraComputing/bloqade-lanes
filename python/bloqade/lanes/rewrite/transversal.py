@@ -37,7 +37,7 @@ def steane_star_theta(theta_turns: float) -> float:
 # quarter turns r = 1 and the physical axis is -phi_L, so the gadget reduces
 # to steane_star_theta on the negated axis.
 #
-# These take the axis in EliminateRz's convention: ``axis_turns`` is the
+# These take the axis in the physical frame convention: ``axis_turns`` is the
 # *negated* logical axis (see RewriteSteaneStarRAxisConvention).
 
 
@@ -186,7 +186,11 @@ class RewriteStarRz(rewrite_abc.RewriteRule):
     transform_location: Callable[[LocationAddress], Iterable[LocationAddress] | None]
 
     def _theta_star_ir(self, node: move.StarRz | move.StarR) -> ir.SSAValue:
-        theta_star = func.Invoke((node.rotation_angle,), callee=steane_star_theta)
+        # Pure arithmetic, so DCE can drop it once EliminateLocalRz has folded
+        # the gadget's LocalRz away and nothing reads the angle any more.
+        theta_star = func.Invoke(
+            (node.rotation_angle,), callee=steane_star_theta, purity=True
+        )
         theta_star.insert_before(node)
         return theta_star.result
 
@@ -231,9 +235,8 @@ class RewriteStarR(RewriteStarRz):
 
     The axis arriving here is the *negated* logical axis: under
     ``transversal_rewrite``, ``RewriteSteaneStarRAxisConvention`` negates it
-    before ``EliminateRz``, and ``EliminateRz`` then shifts it to absorb any
-    pending Z frame. Nothing is pre-distorted before this point; this rule
-    does it.
+    at the native stage. Nothing is pre-distorted before this point; this
+    rule does it.
 
     At a quarter-turn axis the negated axis already *is* the physical axis, so
     it passes through unchanged and the gadget is
@@ -243,16 +246,16 @@ class RewriteStarR(RewriteStarRz):
     requested one. Constants are folded at compile time; symbolic operands go
     through the ``steane_star_physical_*`` kernels.
 
-    **Assumes every frame ``EliminateRz`` absorbed into the axis was a quarter
-    turn.** The pre-distortion is nonlinear and commutes only with
-    quarter-turn shifts, so shifting before it (as the pipeline does) equals
-    shifting the physical axis only then. Validated logical programs satisfy
-    this: ``SteaneLogicalValidation`` rejects mid-circuit ``Rz``/``T``/``U3``/
-    ``Rx``/``Ry``, so frames come only from ``Z``/``S``/``S_adj``/``H``. That
-    validation is not enforced under ``no_raise=True`` (``LogicalPipeline``'s
-    default); a non-quarter-turn frame there silently gives a misaligned
-    gadget. Plain transversal ``R`` has the same limitation: transversal
-    ``Rz(alpha)`` is a logical operation only for quarter-turn ``alpha``.
+    **Pending Z frames are absorbed after this rule, not before.**
+    ``LogicalPipeline`` runs ``EliminateLocalRz`` on the physical program, so
+    a frame shifts the gadget's physical ``LocalR`` axis atom by atom, which
+    is exact for any frame. The order matters: the pre-distortion is
+    nonlinear and commutes only with quarter-turn shifts, so shifting the
+    axis *before* this rule is exact only for quarter-turn frames. A caller
+    that runs ``EliminateLocalRz`` on logical move IR and lowers it
+    afterwards inherits that limitation. Plain transversal ``R`` has a
+    related one regardless of order: transversal ``Rz(alpha)`` is a logical
+    operation only for quarter-turn ``alpha``.
     """
 
     def _physical_axis_and_theta(
@@ -267,10 +270,14 @@ class RewriteStarR(RewriteStarRz):
             (axis_stmt := py.Constant(phi_p)).insert_before(node)
             (theta_stmt := py.Constant(theta_p)).insert_before(node)
             return axis_stmt.result, theta_stmt.result
-        phi_p_stmt = func.Invoke((node.axis_angle,), callee=steane_star_physical_axis)
+        phi_p_stmt = func.Invoke(
+            (node.axis_angle,), callee=steane_star_physical_axis, purity=True
+        )
         phi_p_stmt.insert_before(node)
         theta_p_stmt = func.Invoke(
-            (phi_p_stmt.result, node.rotation_angle), callee=steane_star_physical_theta
+            (phi_p_stmt.result, node.rotation_angle),
+            callee=steane_star_physical_theta,
+            purity=True,
         )
         theta_p_stmt.insert_before(node)
         return phi_p_stmt.result, theta_p_stmt.result

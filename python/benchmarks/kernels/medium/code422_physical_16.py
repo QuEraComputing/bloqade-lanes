@@ -45,3 +45,5 @@ def code422_physical_16():
     squin.broadcast.cz(b0 + b2, b1 + b3)
     squin.broadcast.cz(b0 + b1, b2 + b3)
     squin.broadcast.cz(b0 + b1, b3 + b2)
+
+    squin.broadcast.measure(b0 + b1 + b2 + b3)

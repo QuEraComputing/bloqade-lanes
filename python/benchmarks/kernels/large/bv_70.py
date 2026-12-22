@@ -176,3 +176,4 @@ def bv_70():
         ),
     )
     squin.u3(1.57079632679, 0, 6.28318530718, q[66])
+    squin.broadcast.measure(q)
