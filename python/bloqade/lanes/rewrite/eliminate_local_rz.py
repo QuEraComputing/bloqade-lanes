@@ -16,8 +16,8 @@ rather than left behind. And frames are keyed by atom, following each one
 through ``move.Move``, so the identity holds on the atoms the hardware
 actually pulses.
 
-An ``R`` by a whole number of turns is ``-1`` on each atom it touches, a
-global phase, so the pass deletes a ``LocalR`` or ``GlobalR`` whose angle is a
+An ``R`` by a whole number of turns is ``1`` or ``-1`` on each atom it touches,
+a global phase, so the pass deletes a ``LocalR`` or ``GlobalR`` whose angle is a
 literal whole number of turns rather than shift or split it.
 
 The work is split three ways. ``PhaseFrameAnalysis`` computes the frame on

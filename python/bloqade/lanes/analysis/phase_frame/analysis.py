@@ -351,11 +351,12 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
     ) -> PhaseFrame:
         """Absorb ``before`` into ``node``'s axis, splitting or draining on conflict.
 
-        A ``LocalR`` or ``GlobalR`` by a whole number of turns is ``-1`` on
-        each atom it touches, a global phase, whatever its axis: it is recorded
-        for deletion instead, so a conflict on it never splits pulses that do
-        nothing. ``StarR`` is left alone: its angle is logical, and the pulses
-        the transversal rewrite makes of it need not be whole turns.
+        A ``LocalR`` or ``GlobalR`` by a whole number of turns is ``1`` or
+        ``-1`` on each atom it touches, a global phase, whatever its axis: it
+        is recorded for deletion instead, so a conflict on it never splits
+        pulses that do nothing. ``StarR`` is left alone: its angle is logical,
+        and the pulses the transversal rewrite makes of it need not be whole
+        turns.
         """
         self.drains.pop(node, None)
         self.conflicts.pop(node, None)

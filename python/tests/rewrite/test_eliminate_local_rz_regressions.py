@@ -132,12 +132,13 @@ def _rewrite(mt: ir.Method, arch_spec: ArchSpec = LOGICAL, **kwargs) -> ir.Metho
 # Random sequences of LocalRz / GlobalRz / LocalR / GlobalR / CZ / single-lane
 # Move / Store+Load on five atoms, ending without a measurement. Atoms start on
 # words 0 and 1 (CZ partners) plus 2, 4, 6, and move along any lane whose
-# destination is free, so CZ pairings change as the program runs. Every gate
-# addresses occupied sites only: MoveToSquin drops a whole local gate if any of
-# its sites is empty, which would make the oracle disagree with the hardware.
+# destination is free, so CZ pairings change as the program runs. About a third
+# of the local gates draw their sites from words 0 to 7 whether or not an atom is
+# there, so some reach an empty site, and a few reach nothing else.
 
 _WORDS = (0, 1, 2, 4, 6)
 _LOCS = tuple(move.LocationAddress(word, 0) for word in _WORDS)
+_SITES = tuple(move.LocationAddress(word, 0) for word in range(8))
 _ENDPOINTS = {lane: LOGICAL.get_endpoints(lane) for lane in LOGICAL.iter_all_lanes()}
 _ANGLES = (0.0, 0.125, 0.25, 0.5, 0.75, 1.0, -0.25, 1.375)
 
@@ -183,7 +184,7 @@ def _random_program(seed: int, steps: int = 20, symbolic: bool = False) -> ir.Me
         return literal.result
 
     def sites() -> tuple[move.LocationAddress, ...]:
-        locations = list(occupied)
+        locations = _SITES if rng.random() < 0.35 else tuple(occupied)
         return tuple(rng.sample(locations, rng.randint(1, len(locations))))
 
     def emit(stmt: ir.Statement) -> None:
@@ -210,7 +211,7 @@ def _random_program(seed: int, steps: int = 20, symbolic: bool = False) -> ir.Me
             lanes = [
                 lane
                 for lane, (src, dst) in _ENDPOINTS.items()
-                if src in occupied and dst not in occupied and dst.word_id < 8
+                if src in occupied and dst not in occupied and dst in _SITES
             ]
             if lanes:
                 lane = rng.choice(lanes)
@@ -1120,8 +1121,8 @@ def _whole_turn_between_conflicting_frames(turns: float, gate: str) -> ir.Method
 @pytest.mark.parametrize("gate", ["local", "global"])
 @pytest.mark.parametrize("turns", [0.0, 1.0, -2.0])
 def test_a_whole_turn_r_is_deleted_and_the_frame_passes_through(turns, gate):
-    """``R(phi, n)`` is ``-1`` on each atom it touches for any axis, so the
-    pass deletes it instead of splitting it over the two phases. The frame
+    """``R(phi, n)`` is ``(-1)**n`` on each atom it touches for any axis, so
+    the pass deletes it instead of splitting it over the two phases. The frame
     reaches the next ``R`` unchanged, which is the only conflict the policy
     sees."""
     original = _whole_turn_between_conflicting_frames(turns, gate)
