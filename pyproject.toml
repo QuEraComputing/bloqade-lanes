@@ -28,6 +28,10 @@ dependencies = [
 license = { file = "LICENSE" }
 requires-python = ">= 3.11"
 
+[project.urls]
+Documentation = "https://bloqade.quera.com/docs/compile/"
+"API Reference" = "https://bloqade.quera.com/docs/reference/bloqade/stable/generated/bloqade/lanes/"
+
 [project.optional-dependencies]
 sim = [
     "bloqade-circuit[cirq]~=0.16.1",
