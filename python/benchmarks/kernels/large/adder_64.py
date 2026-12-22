@@ -1337,3 +1337,4 @@ def adder_64():
     squin.cz(q[48], q[59])
     squin.u3(1.57079632679, 3.14159265359, 3.14159265359, q[48])
     squin.u3(0, 0, 3.14159265359, q[59])
+    squin.broadcast.measure(q)

@@ -90,3 +90,4 @@ def steane_physical_35() -> None:
         ilist.IList([q[0], q[1], q[2], q[3], q[4], q[5], q[6]]),
         ilist.IList([q[28], q[29], q[30], q[31], q[32], q[33], q[34]]),
     )
+    squin.broadcast.measure(q)

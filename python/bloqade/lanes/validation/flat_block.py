@@ -1,5 +1,12 @@
 """Validate the flat-block shape that time-ordered rewrites depend on.
 
+**Deprecated since 0.14.1**, with the native ``EliminateRz`` whose
+precondition it checks, and to be removed in a later release. No pipeline runs
+it: ``NativeToPlaceBase`` runs it only ahead of post-unroll rules, and no stage
+adds any now that ``EliminateLocalRz`` commutes ``Rz`` on the move program,
+where it checks for a single block itself. Constructing
+``FlatBlockValidation`` warns.
+
 **Why this exists.** A phase frame is a *physical* quantity: the Z rotation
 accumulated on an atom, which persists for the whole shot and only makes sense
 read in the order the hardware executes. ``EliminateRz`` therefore carries it
@@ -39,11 +46,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from deprecated import deprecated
 from kirin import ir
 from kirin.dialects import func
 from kirin.validation import ValidationPass
 
 
+@deprecated(
+    version="0.14.1",
+    reason=(
+        "It guards the deprecated native EliminateRz, and no pipeline runs it. "
+        "bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz replaces "
+        "that rule and needs no such validation."
+    ),
+)
 @dataclass
 class FlatBlockValidation(ValidationPass):
     """Require a single-block callable region with no nested functions."""
