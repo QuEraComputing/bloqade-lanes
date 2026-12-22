@@ -1,6 +1,6 @@
 """Validate the qubit-register shape the post-unroll rewrite window assumes.
 
-**Deprecated since 0.15.0**, with the native ``EliminateRz`` whose
+**Deprecated since 0.14.1**, with the native ``EliminateRz`` whose
 precondition it checks, and to be removed in a later release. No pipeline runs
 it: ``NativeToPlaceBase`` runs it only ahead of post-unroll rules, and no stage
 adds any now that ``EliminateLocalRz`` commutes ``Rz`` on the move program,
@@ -46,7 +46,7 @@ from kirin.validation import ValidationPass
 
 
 @deprecated(
-    version="0.15.0",
+    version="0.14.1",
     reason=(
         "It guards the deprecated native EliminateRz, and no pipeline runs it. "
         "bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz replaces "
