@@ -21,7 +21,7 @@ def test_compute_move_layers_word_0_to_1():
         occupied=frozenset(),
         layout=(
             LocationAddress(0, 0),
-            LocationAddress(0, 1),
+            LocationAddress(4, 0),
         ),
         move_count=(0, 0),
     )
@@ -29,7 +29,7 @@ def test_compute_move_layers_word_0_to_1():
         occupied=frozenset(),
         layout=(
             LocationAddress(1, 0),
-            LocationAddress(0, 1),
+            LocationAddress(4, 0),
         ),
         move_count=(1, 0),
     )
