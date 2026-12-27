@@ -61,6 +61,9 @@ impl TargetSolver {
 
     /// Solve a single-target move-synthesis problem.
     ///
+    /// A nonexistent initial or target location yields [`SolveStatus::Unsolvable`]
+    /// without expanding any nodes. An isolated site can still hold a stationary atom.
+    ///
     /// # Arguments
     ///
     /// * `initial` — Starting qubit positions: `(qubit_id, location)` pairs.
@@ -169,14 +172,23 @@ fn solve_with_engine_impl(
     max_expansions: Option<u32>,
     fallback_start: FallbackStart,
 ) -> Result<SolveResult, ConfigError> {
-    let root = Config::new(initial)?;
+    // Inspect the original addresses before Config packs them into narrower
+    // fields, where an out-of-range coordinate can alias a valid site.
+    let mut valid_locations = true;
+    let mut check_location = |(_, loc): &(u32, LocationAddr)| {
+        valid_locations &= engine.index().contains_location(loc);
+    };
+    let root = Config::new(initial.into_iter().inspect(&mut check_location))?;
     validate_initial_placement(&root)?;
-    let target_pairs: Vec<(u32, LocationAddr)> = target.into_iter().collect();
+    let target_pairs: Vec<_> = target.into_iter().inspect(check_location).collect();
     // A non-injective target assignment (two qubits on one location, or one
     // qubit given two locations) is a malformed request. Reject it here —
     // ahead of every strategy, the Push and Rotate branch, and any
     // feasibility pass — rather than letting it surface as a verdict.
     validate_target_assignment(&target_pairs)?;
+    if !valid_locations {
+        return Ok(SolveResult::unsolvable(root));
+    }
     let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
     let blocked_encoded: HashSet<u64> = blocked_locs.iter().map(|l| l.encode()).collect();
     let initial_pairs: Vec<(u32, LocationAddr)> = root.iter().collect();
@@ -487,6 +499,59 @@ mod tests {
 
     fn make_engine() -> Arc<SearchEngine> {
         Arc::new(SearchEngine::from_json(example_arch_json()).unwrap())
+    }
+
+    #[test]
+    fn solve_checks_stationary_atoms_even_when_another_atom_moves() {
+        // Site 2 exists but has no lanes. Site 5 is outside the word.
+        let spec = include_str!("../../../../examples/arch/simple.json");
+        let engine = SearchEngine::from_json_validated(spec).unwrap();
+        let solver = TargetSolver::new(Arc::new(engine), MoveSearch::astar(1.0));
+        let route = |site| {
+            solver
+                .solve(
+                    [(0, loc(0, 0)), (1, loc(0, site))],
+                    [(0, loc(0, 3)), (1, loc(0, site))],
+                    [],
+                    Some(100),
+                )
+                .unwrap()
+        };
+
+        let valid = route(2);
+        assert_eq!(valid.status, SolveStatus::Solved);
+        assert_eq!(valid.move_layers.len(), 1);
+        assert_eq!(valid.goal_config.location_of(1), Some(loc(0, 2)));
+
+        let invalid = route(5);
+        assert_eq!(invalid.status, SolveStatus::Unsolvable);
+        assert!(invalid.move_layers.is_empty());
+        assert_eq!(invalid.nodes_expanded, 0);
+    }
+
+    #[test]
+    fn solve_checks_both_endpoints_before_search() {
+        let solver = TargetSolver::new(make_engine(), MoveSearch::astar(1.0));
+        let start = loc(0, 0);
+        let end = loc(0, 5);
+        for invalid in [
+            loc(2, 0),
+            loc(0, 10),
+            // These out-of-range fields would alias site 0 after address packing.
+            LocationAddr {
+                zone_id: 256,
+                ..start
+            },
+            loc(65536, 0),
+            loc(0, 65536),
+        ] {
+            for (from, to) in [(invalid, end), (end, invalid), (invalid, invalid)] {
+                let result = solver.solve([(0, from)], [(0, to)], [], Some(100)).unwrap();
+                assert_eq!(result.status, SolveStatus::Unsolvable);
+                assert!(result.move_layers.is_empty());
+                assert_eq!(result.nodes_expanded, 0);
+            }
+        }
     }
 
     /// The conveyor-chain fixture (`0→1→2→3→4` along one row). Its bus
