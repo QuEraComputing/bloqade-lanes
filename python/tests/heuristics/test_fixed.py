@@ -449,7 +449,7 @@ def test_nohome_lookahead_can_change_return_choice():
         occupied=frozenset(),
         layout=(
             LocationAddress(non_home[0], 0),
-            LocationAddress(0, 1),
+            LocationAddress(0, 0),
         ),
         move_count=(0, 0),
     )
