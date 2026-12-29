@@ -156,7 +156,8 @@ impl std::error::Error for CandidateError {}
 /// 2. No duplicate qubit IDs in the candidate.
 /// 3. The candidate places exactly the placement's qubits: every one of
 ///    them, and no others.
-/// 4. All locations are valid positions in the architecture.
+/// 4. All locations exist in the architecture. A site with no lanes counts:
+///    an atom already there can stay.
 /// 5. No two qubits share a location.
 /// 6. Each (control, target) pair sits at CZ partner locations, in either
 ///    direction. On a validated spec the partner relation is symmetric, so
@@ -204,7 +205,7 @@ pub fn validate_candidate(
     // Check all locations are valid, and no two qubits share one.
     let mut occupied = HashSet::with_capacity(candidate.len());
     for &(_, loc) in candidate {
-        if index.position(loc).is_none() {
+        if !index.contains_location(&loc) {
             return Err(CandidateError::InvalidLocation(loc));
         }
         if !occupied.insert(loc.encode()) {
@@ -385,6 +386,46 @@ mod tests {
         let candidate = vec![(0, loc(0, 0, 0)), (1, loc(0, 1, 0)), (2, loc(0, 1, 0))];
         let err = validate_candidate(&candidate, &placed, &[0], &[1], &index).unwrap_err();
         assert!(matches!(err, CandidateError::DuplicateLocation(l) if l == loc(0, 1, 0)));
+    }
+
+    /// A site with no lanes is still a location: a spectator can stay there.
+    /// A location the architecture does not have is rejected, including one
+    /// whose out-of-range site would alias site 0 once packed.
+    #[test]
+    fn validate_checks_the_architecture_not_the_lanes() {
+        let arch = bloqade_lanes_bytecode_core::arch::types::ArchSpec::from_json_validated(
+            r#"{
+                "version": "2.0",
+                "words": [{ "sites": [[0, 0], [1, 0]] }, { "sites": [[0, 1], [1, 1]] }],
+                "zones": [{
+                    "grid": { "x_start": 0.0, "y_start": 0.0, "x_spacing": [2.0], "y_spacing": [2.0] },
+                    "site_buses": [],
+                    "word_buses": [{ "src": [0], "dst": [1] }],
+                    "words_with_site_buses": [], "sites_with_word_buses": [0],
+                    "entangling_pairs": [[0, 1]]
+                }],
+                "zone_buses": [],
+                "modes": [{ "name": "default", "zones": [0], "bitstring_order": [] }]
+            }"#,
+        )
+        .unwrap();
+        let index = LaneIndex::new(arch);
+        let validate = |spectator| {
+            let placed = [(0, loc(0, 0, 0)), (1, loc(0, 1, 0)), (2, spectator)];
+            validate_candidate(&placed, &placed, &[0], &[1], &index)
+        };
+
+        let isolated = loc(0, 0, 1);
+        assert_eq!(index.position(isolated), None, "site 1 has no lanes");
+        assert!(validate(isolated).is_ok());
+
+        for nonexistent in [loc(0, 0, 2), loc(0, 2, 0), loc(1, 0, 0), loc(0, 0, 65537)] {
+            let err = validate(nonexistent).unwrap_err();
+            assert!(
+                matches!(err, CandidateError::InvalidLocation(l) if l == nonexistent),
+                "{nonexistent:?}: {err}"
+            );
+        }
     }
 
     /// Word 1 belongs to two entangling pairs, `[0, 1]` and `[1, 2]`, so

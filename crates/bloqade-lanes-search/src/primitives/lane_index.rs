@@ -348,6 +348,11 @@ impl LaneIndex {
         self.arch_spec.sites_per_word()
     }
 
+    /// Check the full architecture, including sites with no incident lanes.
+    pub(crate) fn contains_location(&self, loc: &LocationAddr) -> bool {
+        self.arch_spec.check_location(loc).is_none()
+    }
+
     /// The CZ partner of `loc`, or `None` if `loc` is not an entangling site.
     pub fn cz_partner(&self, loc: &LocationAddr) -> Option<LocationAddr> {
         self.arch_spec.get_cz_partner(loc)
@@ -470,6 +475,17 @@ impl LaneIndex {
     /// Get cached physical position for a location.
     pub fn position(&self, loc: LocationAddr) -> Option<(f64, f64)> {
         self.positions.get(&loc.encode()).copied()
+    }
+
+    /// Whether every atom in `placement` is at a location the architecture has.
+    ///
+    /// Call this on the addresses the caller passed, before a [`Config`] packs
+    /// them: packing truncates an out-of-range coordinate, which can turn a
+    /// nonexistent location into a real one.
+    ///
+    /// [`Config`]: crate::primitives::config::Config
+    pub(crate) fn contains_placement(&self, placement: &[(u32, LocationAddr)]) -> bool {
+        placement.iter().all(|(_, loc)| self.contains_location(loc))
     }
 
     /// Iterate all `(move_type, bus_id, zone_id, direction)` bus groups that have lanes.

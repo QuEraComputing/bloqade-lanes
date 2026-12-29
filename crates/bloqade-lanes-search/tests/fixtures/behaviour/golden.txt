@@ -1717,6 +1717,63 @@ plan: fe80b9eeff023d6b
 == edge/partial_target/push_rotate
 panicked: solver produced an invalid plan (this is a bug in the move generator, not in the request): replaying the plan does not reproduce the reported goal placement:
 
+== edge/isolated_site/stationary/astar
+status: solved | layers: 1 | lanes: 1 | cost: 1 | expanded: 1 | generated: 2 | deadlocks: 0 | proven: false | termination: stopped
+final: 0@0.1 1@0.2
+plan: 392209f14dea4c24
+
+== edge/isolated_site/stationary/push_rotate
+status: solved | layers: 1 | lanes: 1 | cost: 1 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: false | termination: stopped
+final: 0@0.1 1@0.2
+plan: 392209f14dea4c24
+
+== edge/isolated_site/stationary/astar_fallback
+status: solved | layers: 2 | lanes: 2 | cost: 2 | expanded: 1 | generated: 3 | deadlocks: 0 | proven: false | termination: stopped
+final: 0@1.1 1@0.2
+plan: 372c8c50b2ba4ce4
+
+== edge/isolated_site/must_leave/push_rotate
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
+final: 0@0.2
+plan: cbf29ce484222325
+
+== edge/isolated_site/must_enter/push_rotate
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
+final: 0@0.0
+plan: cbf29ce484222325
+
+== edge/isolated_site/spectator/single_heuristic
+status: solved | layers: 2 | lanes: 2 | cost: 2 | expanded: 2 | generated: 3 | deadlocks: 0 | proven: false | termination: stopped
+final: 0@1.1 1@0.1 2@0.2
+plan: 54798e346abed58c
+attempts: chosen=0 total=2 [0:solved/2]
+
+== edge/isolated_site/spectator/loose_goal
+status: solved | layers: 2 | lanes: 2 | cost: 2 | expanded: 2 | generated: 3 | deadlocks: 0 | proven: false | termination: stopped
+final: 0@0.0 1@1.0 2@0.2
+plan: e080562aa7d3a59d
+
+== edge/isolated_site/spectator/receding_horizon
+status: solved | layers: 2 | lanes: 2 | cost: 2 | expanded: 4 | generated: 6 | deadlocks: 0 | proven: false | termination: stopped
+final: 0@0.0 1@1.0 2@0.2
+plan: e080562aa7d3a59d
+
+== edge/nonexistent_site/spectator/single_heuristic
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: false | termination: exhausted
+final: 0@0.0 1@0.1 2@0.3
+plan: cbf29ce484222325
+attempts: chosen=none total=0 []
+
+== edge/nonexistent_site/spectator/loose_goal
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
+final: 0@0.0 1@0.1 2@0.3
+plan: cbf29ce484222325
+
+== edge/nonexistent_site/spectator/receding_horizon
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
+final: 0@0.0 1@0.1 2@0.3
+plan: cbf29ce484222325
+
 == knobs/aod_1x1/physical_two_atoms/astar
 status: solved | layers: 2 | lanes: 2 | cost: 2 | expanded: 2 | generated: 4 | deadlocks: 0 | proven: false | termination: stopped
 final: 0@1.0 1@1.1

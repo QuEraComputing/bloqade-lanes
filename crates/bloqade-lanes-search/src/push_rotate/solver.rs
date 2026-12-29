@@ -13,7 +13,7 @@
 //! reported as `0`. What it shares with the others is the *contract*: take a
 //! fixed target, return a `SolveResult`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use bloqade_lanes_bytecode_core::arch::addr::LocationAddr;
 
@@ -47,6 +47,11 @@ pub const DEFAULT_MOVE_BUDGET: usize = 500_000;
 /// placement strategy) get "no solution that leaves the spectators
 /// untouched" — unblocking a spectator may make the instance solvable.
 ///
+/// An atom on a site with no lanes can only stay there. If that is where it is
+/// meant to be, it is held in place and the rest of the instance is planned
+/// without it. If it is meant to leave, or if any location does not exist in
+/// the architecture, the result is a proven [`SolveStatus::Unsolvable`].
+///
 /// # Errors
 ///
 /// Returns [`ConfigError`] for a malformed request, rejected before any
@@ -77,14 +82,38 @@ pub fn solve_push_rotate_with(
     // `validate_initial_placement` and `validate_target_assignment`.
     validate_initial_placement(&root)?;
     validate_target_assignment(target)?;
+    // No atom can be at a location that does not exist, so no plan can start
+    // or end with one there.
+    if !index.contains_placement(initial) || !index.contains_placement(target) {
+        return Ok(SolveResult::proven_unsolvable(root));
+    }
 
     let blocked_set: HashSet<u64> = blocked.iter().map(|l| l.encode()).collect();
     let graph = LaneGraph::build(index, &blocked_set);
 
+    // A site with no lanes has no vertex in the lane graph. An atom there can
+    // never move, and no other atom can ever meet it, so one that is meant to
+    // stay (or has no target) takes no part in the plan: set it aside, and put
+    // it back in the goal below. One that is meant to leave is kept, and ends
+    // up in the proof that follows.
+    let goal_of: HashMap<u32, LocationAddr> = target.iter().copied().collect();
+    let (held, initial): (Vec<_>, Vec<_>) = initial.iter().copied().partition(|&(qubit, loc)| {
+        let enc = loc.encode();
+        graph.vertex_of(enc).is_none()
+            && !blocked_set.contains(&enc)
+            && goal_of.get(&qubit).is_none_or(|&goal| goal == loc)
+    });
+    let held_qubits: HashSet<u32> = held.iter().map(|&(qubit, _)| qubit).collect();
+    let target: Vec<(u32, LocationAddr)> = target
+        .iter()
+        .copied()
+        .filter(|(qubit, _)| !held_qubits.contains(qubit))
+        .collect();
+
     // A location off the graph is not a planner failure — it is an instance
     // that cannot be expressed, so report it as unsolvable rather than
     // erroring.
-    let Some(initial_v) = to_vertices(&graph, initial) else {
+    let Some(initial_v) = to_vertices(&graph, &initial) else {
         // Except an atom starting on a blocked site: that is a legal start
         // (the atom only moves off it), which the lane graph simply has no
         // vertex for. The planner cannot represent it, so it gives up, and
@@ -102,7 +131,7 @@ pub fn solve_push_rotate_with(
         }
         return Ok(SolveResult::proven_unsolvable(root));
     };
-    let Some(target_v) = to_vertices(&graph, target) else {
+    let Some(target_v) = to_vertices(&graph, &target) else {
         return Ok(SolveResult::proven_unsolvable(root));
     };
 
@@ -155,7 +184,8 @@ pub fn solve_push_rotate_with(
     let goal_config = Config::new(
         target_v
             .iter()
-            .map(|&(q, v)| (q, LocationAddr::decode(graph.location_of(v)))),
+            .map(|&(q, v)| (q, LocationAddr::decode(graph.location_of(v))))
+            .chain(held),
     )?;
 
     // Same contract as the frontier drivers (see `search::verify`): the

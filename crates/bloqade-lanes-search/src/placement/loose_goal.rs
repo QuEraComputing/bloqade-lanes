@@ -129,6 +129,9 @@ impl CzPlacement for LooseGoalCzPlacement {
 /// There is no post-solve spectator cleanup: [`EntanglingConstraintGoal`]
 /// already rejects any configuration with two spectators on partner sites,
 /// so a solved result never contains an accidental CZ.
+///
+/// An atom starting on a location the architecture does not have makes the
+/// stage unsolvable, which is reported as a proof without searching.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_loose_goal(
     engine: &SearchEngine,
@@ -141,7 +144,12 @@ pub(crate) fn solve_loose_goal(
     max_expansions: Option<u32>,
     future_cz_layers: &[Vec<(u32, u32)>],
 ) -> Result<SolveResult, ConfigError> {
+    let initial: Vec<(u32, LocationAddr)> = initial.into_iter().collect();
+    let initial_exists = engine.index().contains_placement(&initial);
     let root = Config::new(initial)?;
+    if !initial_exists {
+        return Ok(SolveResult::proven_unsolvable(root));
+    }
     let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
 
     // Reuse cached architecture-dependent data (built on first call).
@@ -251,6 +259,7 @@ pub(crate) fn solve_loose_goal(
 mod tests {
     use super::*;
     use crate::search::move_search::MoveSearch;
+    use crate::search::result::SolveStatus;
     use crate::test_utils::{example_arch_json, loc};
 
     /// A placement that routes once reports no candidates, and its total is
@@ -272,5 +281,35 @@ mod tests {
         assert_eq!(placed.chosen, None);
         assert!(placed.attempts.is_empty());
         assert_eq!(placed.total_expansions, placed.result.nodes_expanded);
+    }
+
+    /// A stage cannot start with an atom on a location that does not exist,
+    /// even one no pair needs to move. Site 65536 would alias the real site 0
+    /// once packed, so the check has to see the caller's address.
+    #[test]
+    fn a_nonexistent_initial_location_is_proven_unsolvable() {
+        let engine = SearchEngine::from_json(example_arch_json()).unwrap();
+        let solve = |spectator| {
+            solve_loose_goal(
+                &engine,
+                &SolveOptions::default(),
+                None,
+                &EntanglingOptions::default(),
+                [(0, loc(0, 0)), (1, loc(1, 5)), (2, spectator)],
+                &[(0, 1)],
+                [],
+                Some(2000),
+                &[],
+            )
+            .unwrap()
+        };
+        assert_eq!(solve(loc(0, 4)).status, SolveStatus::Solved);
+        for nonexistent in [loc(0, 10), loc(2, 0), loc(1, 65536)] {
+            let result = solve(nonexistent);
+            assert_eq!(result.status, SolveStatus::Unsolvable, "{nonexistent:?}");
+            assert!(result.proven(), "{nonexistent:?}");
+            assert!(result.move_layers.is_empty());
+            assert_eq!(result.nodes_expanded, 0);
+        }
     }
 }
