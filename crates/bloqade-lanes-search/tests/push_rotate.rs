@@ -436,6 +436,121 @@ fn a_target_off_the_carved_graph_is_a_proven_verdict() {
     assert_eq!(result.termination, Termination::Exhausted { proof: true });
 }
 
+/// Two words of three sites. Sites 0 and 1 of both words form a square of
+/// lanes; site 2 of each word exists but has no lanes.
+const ISOLATED_SITES: &str = include_str!("fixtures/behaviour/arch/isolated_sites.json");
+
+/// Solve in word 0 of `arch_json`, with every location given by its site.
+fn solve_in_word_0(
+    arch_json: &str,
+    initial: &[(u32, u32)],
+    target: &[(u32, u32)],
+    blocked: &[u32],
+) -> SolveResult {
+    let at = |site_id| LocationAddr {
+        zone_id: 0,
+        word_id: 0,
+        site_id,
+    };
+    let place = |pairs: &[(u32, u32)]| -> Vec<(u32, LocationAddr)> {
+        pairs.iter().map(|&(q, s)| (q, at(s))).collect()
+    };
+    let blocked: Vec<LocationAddr> = blocked.iter().map(|&s| at(s)).collect();
+    solve_push_rotate(
+        &fixture(arch_json).index,
+        &place(initial),
+        &place(target),
+        &blocked,
+        10_000,
+    )
+    .expect("well-formed request")
+}
+
+fn sites(result: &SolveResult) -> Vec<(u32, u32)> {
+    result
+        .goal_config
+        .iter()
+        .map(|(q, loc)| (q, loc.site_id))
+        .collect()
+}
+
+/// An atom that stays on a site with no lanes is in no one's way. The lane
+/// graph has no vertex for that site, which used to be reported as a proof
+/// that the instance has no solution.
+#[test]
+fn an_atom_staying_on_a_laneless_site_is_held_in_place() {
+    // Alongside an atom that moves.
+    let moving = solve_in_word_0(ISOLATED_SITES, &[(0, 0), (1, 2)], &[(0, 1), (1, 2)], &[]);
+    assert_eq!(moving.status, SolveStatus::Solved);
+    assert_eq!(moving.move_layers.len(), 1);
+    assert_eq!(sites(&moving), [(0, 1), (1, 2)]);
+
+    // With no target of its own: it cannot go anywhere, so it stays.
+    let untargeted = solve_in_word_0(ISOLATED_SITES, &[(0, 0), (1, 2)], &[(0, 1)], &[]);
+    assert_eq!(untargeted.status, SolveStatus::Solved);
+    assert_eq!(sites(&untargeted), [(0, 1), (1, 2)]);
+
+    // Alone: there is nothing to do.
+    let alone = solve_in_word_0(ISOLATED_SITES, &[(1, 2)], &[(1, 2)], &[]);
+    assert_eq!(alone.status, SolveStatus::Solved);
+    assert!(alone.move_layers.is_empty());
+    assert_eq!(sites(&alone), [(1, 2)]);
+}
+
+/// A held atom does not widen the planner's regime. In `simple.json` the lanes
+/// only join sites in pairs, so the moving atom has one empty site where the
+/// planner needs two. That is a give-up, and must not become a proof.
+#[test]
+fn a_laneless_atom_beside_a_cramped_one_proves_nothing() {
+    let simple = include_str!("../../../examples/arch/simple.json");
+    let result = solve_in_word_0(simple, &[(0, 0), (1, 2)], &[(0, 3), (1, 2)], &[]);
+    assert_eq!(result.status, SolveStatus::BudgetExceeded);
+    assert!(!result.proven());
+}
+
+/// No lane leaves a laneless site or reaches one, so an atom that has to do
+/// either is a genuine proof.
+#[test]
+fn an_atom_crossing_a_laneless_site_boundary_is_a_proven_verdict() {
+    for (from, to) in [(2, 0), (0, 2)] {
+        let result = solve_in_word_0(
+            ISOLATED_SITES,
+            &[(0, 1), (1, from)],
+            &[(0, 1), (1, to)],
+            &[],
+        );
+        assert_eq!(result.status, SolveStatus::Unsolvable, "{from} -> {to}");
+        assert!(result.proven(), "{from} -> {to}");
+    }
+}
+
+/// A location the architecture does not have holds no atom, moving or not.
+/// Sites 65536 and 65538 would alias the real sites 0 and 2 once packed.
+#[test]
+fn a_nonexistent_location_is_a_proven_verdict() {
+    for bad in [3, 65536, 65538] {
+        for (from, to) in [(bad, bad), (bad, 0), (0, bad)] {
+            let result = solve_in_word_0(
+                ISOLATED_SITES,
+                &[(0, 1), (1, from)],
+                &[(0, 1), (1, to)],
+                &[],
+            );
+            assert_eq!(result.status, SolveStatus::Unsolvable, "{from} -> {to}");
+            assert!(result.proven(), "{from} -> {to}");
+            assert!(result.move_layers.is_empty());
+        }
+    }
+}
+
+/// An atom starting on a blocked site is still a give-up, laneless or not.
+#[test]
+fn a_blocked_laneless_start_proves_nothing() {
+    let result = solve_in_word_0(ISOLATED_SITES, &[(0, 0), (1, 2)], &[(0, 1), (1, 2)], &[2]);
+    assert_eq!(result.status, SolveStatus::BudgetExceeded);
+    assert!(!result.proven());
+}
+
 /// A request assigning two qubits to one target location is malformed —
 /// rejected as an error at the entry point, before any planning runs,
 /// rather than surfacing as a verdict about a nonsensical instance.

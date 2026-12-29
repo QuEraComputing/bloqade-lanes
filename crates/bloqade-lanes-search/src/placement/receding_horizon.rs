@@ -1288,6 +1288,9 @@ impl CzPlacement for RecedingHorizonCzPlacement {
 }
 
 /// Shared implementation backing [`RecedingHorizonCzPlacement`]'s [`CzPlacement::place`].
+///
+/// An atom starting on a location the architecture does not have makes the
+/// stage unsolvable, which is reported as a proof without searching.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_receding_horizon(
     engine: &SearchEngine,
@@ -1303,7 +1306,12 @@ pub(crate) fn solve_receding_horizon(
 ) -> Result<SolveResult, ConfigError> {
     use rayon::prelude::*;
 
+    let initial: Vec<(u32, LocationAddr)> = initial.into_iter().collect();
+    let initial_exists = engine.index().contains_placement(&initial);
     let root = Config::new(initial)?;
+    if !initial_exists {
+        return Ok(SolveResult::proven_unsolvable(root));
+    }
     let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
 
     let cache = engine.entangling_cache();
@@ -1821,6 +1829,43 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result.status, SolveStatus::Solved);
+    }
+
+    /// A stage cannot start with an atom on a location that does not exist,
+    /// even one no pair needs to move. Site 65536 would alias the real site 0
+    /// once packed, so the check has to see the caller's address.
+    #[test]
+    fn a_nonexistent_initial_location_is_proven_unsolvable() {
+        let engine = SearchEngine::from_json(example_arch_json()).unwrap();
+        let solve = |spectator, restarts| {
+            solve_receding_horizon(
+                &engine,
+                &SolveOptions {
+                    strategy: Strategy::Ids,
+                    restarts,
+                    ..SolveOptions::default()
+                },
+                None,
+                &EntanglingOptions::default(),
+                &RecedingHorizonOptions::default(),
+                [(0, loc(0, 0)), (1, loc(1, 5)), (2, spectator)],
+                &[(0, 1)],
+                [],
+                Some(5000),
+                &[],
+            )
+            .unwrap()
+        };
+        for restarts in [1, 2] {
+            assert_eq!(solve(loc(0, 4), restarts).status, SolveStatus::Solved);
+            for nonexistent in [loc(0, 10), loc(2, 0), loc(1, 65536)] {
+                let result = solve(nonexistent, restarts);
+                assert_eq!(result.status, SolveStatus::Unsolvable, "{nonexistent:?}");
+                assert!(result.proven(), "{nonexistent:?}");
+                assert!(result.move_layers.is_empty());
+                assert_eq!(result.nodes_expanded, 0);
+            }
+        }
     }
 
     /// A rollout whose beam pre-pass falls through to IDS reports both

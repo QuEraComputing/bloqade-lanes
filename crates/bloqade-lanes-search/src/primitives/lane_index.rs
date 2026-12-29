@@ -477,6 +477,17 @@ impl LaneIndex {
         self.positions.get(&loc.encode()).copied()
     }
 
+    /// Whether every atom in `placement` is at a location the architecture has.
+    ///
+    /// Call this on the addresses the caller passed, before a [`Config`] packs
+    /// them: packing truncates an out-of-range coordinate, which can turn a
+    /// nonexistent location into a real one.
+    ///
+    /// [`Config`]: crate::primitives::config::Config
+    pub(crate) fn contains_placement(&self, placement: &[(u32, LocationAddr)]) -> bool {
+        placement.iter().all(|(_, loc)| self.contains_location(loc))
+    }
+
     /// Iterate all `(move_type, bus_id, zone_id, direction)` bus groups that have lanes.
     pub fn bus_groups(&self) -> impl Iterator<Item = (MoveType, u32, u32, Direction)> + '_ {
         self.lanes_by_triplet.keys().copied()

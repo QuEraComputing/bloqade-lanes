@@ -61,7 +61,7 @@ impl TargetSolver {
 
     /// Solve a single-target move-synthesis problem.
     ///
-    /// A nonexistent initial or target location yields [`SolveStatus::Unsolvable`]
+    /// A nonexistent initial or target location proves [`SolveStatus::Unsolvable`]
     /// without expanding any nodes. An isolated site can still hold a stationary atom.
     ///
     /// # Arguments
@@ -73,7 +73,8 @@ impl TargetSolver {
     ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] if `initial` contains duplicate qubit IDs.
+    /// Returns [`ConfigError`] for duplicate qubit IDs or locations within
+    /// `initial` or `target`, even if a location does not exist.
     pub fn solve(
         &self,
         initial: impl IntoIterator<Item = (u32, LocationAddr)>,
@@ -187,7 +188,7 @@ fn solve_with_engine_impl(
     // feasibility pass — rather than letting it surface as a verdict.
     validate_target_assignment(&target_pairs)?;
     if !valid_locations {
-        return Ok(SolveResult::unsolvable(root));
+        return Ok(SolveResult::proven_unsolvable(root));
     }
     let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
     let blocked_encoded: HashSet<u64> = blocked_locs.iter().map(|l| l.encode()).collect();
@@ -525,6 +526,7 @@ mod tests {
 
         let invalid = route(5);
         assert_eq!(invalid.status, SolveStatus::Unsolvable);
+        assert!(invalid.proven());
         assert!(invalid.move_layers.is_empty());
         assert_eq!(invalid.nodes_expanded, 0);
     }
@@ -548,10 +550,26 @@ mod tests {
             for (from, to) in [(invalid, end), (end, invalid), (invalid, invalid)] {
                 let result = solver.solve([(0, from)], [(0, to)], [], Some(100)).unwrap();
                 assert_eq!(result.status, SolveStatus::Unsolvable);
+                assert!(result.proven());
                 assert!(result.move_layers.is_empty());
                 assert_eq!(result.nodes_expanded, 0);
             }
         }
+    }
+
+    #[test]
+    fn nonexistent_sites_do_not_mask_duplicate_placements() {
+        let solver = TargetSolver::new(make_engine(), MoveSearch::astar(1.0));
+        let valid = [(0, loc(0, 0)), (1, loc(0, 1))];
+        let duplicate = [(0, loc(0, 10)), (1, loc(0, 10))];
+        assert!(matches!(
+            solver.solve(duplicate, valid, [], None),
+            Err(ConfigError::DuplicateOccupancy { .. })
+        ));
+        assert!(matches!(
+            solver.solve(valid, duplicate, [], None),
+            Err(ConfigError::DuplicateTargetLocation { .. })
+        ));
     }
 
     /// The conveyor-chain fixture (`0→1→2→3→4` along one row). Its bus
