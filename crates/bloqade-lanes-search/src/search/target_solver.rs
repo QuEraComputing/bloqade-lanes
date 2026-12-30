@@ -16,11 +16,10 @@ use bloqade_lanes_bytecode_core::arch::addr::LocationAddr;
 use crate::generators::HeuristicGenerator;
 use crate::generators::heuristic::DeadlockPolicy;
 use crate::goals::AllAtTarget;
-use crate::primitives::config::{
-    Config, ConfigError, validate_initial_placement, validate_target_assignment,
-};
+use crate::primitives::config::{Config, ConfigError};
 use crate::primitives::context::SearchContext;
 use crate::primitives::distance::{DistanceTable, HopDistanceHeuristic};
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::push_rotate::{DEFAULT_MOVE_BUDGET, solve_push_rotate};
 use crate::search::engine::SearchEngine;
 use crate::search::move_search::MoveSearch;
@@ -69,6 +68,7 @@ impl TargetSolver {
     /// * `initial` — Starting qubit positions: `(qubit_id, location)` pairs.
     /// * `target` — Desired qubit positions: `(qubit_id, location)` pairs.
     /// * `blocked` — Locations occupied by external atoms (immovable obstacles).
+    ///   One that does not exist blocks nothing.
     /// * `max_expansions` — Optional limit on node expansions.
     ///
     /// # Errors
@@ -173,24 +173,17 @@ fn solve_with_engine_impl(
     max_expansions: Option<u32>,
     fallback_start: FallbackStart,
 ) -> Result<SolveResult, ConfigError> {
-    // Inspect the original addresses before Config packs them into narrower
-    // fields, where an out-of-range coordinate can alias a valid site.
-    let mut valid_locations = true;
-    let mut check_location = |(_, loc): &(u32, LocationAddr)| {
-        valid_locations &= engine.index().contains_location(loc);
-    };
-    let root = Config::new(initial.into_iter().inspect(&mut check_location))?;
-    validate_initial_placement(&root)?;
-    let target_pairs: Vec<_> = target.into_iter().inspect(check_location).collect();
-    // A non-injective target assignment (two qubits on one location, or one
-    // qubit given two locations) is a malformed request. Reject it here —
-    // ahead of every strategy, the Push and Rotate branch, and any
-    // feasibility pass — rather than letting it surface as a verdict.
-    validate_target_assignment(&target_pairs)?;
-    if !valid_locations {
+    // Ahead of every strategy, the Push and Rotate branch, and any feasibility
+    // pass: a malformed request is an error, not a verdict.
+    let Inputs {
+        root,
+        target: target_pairs,
+        blocked: blocked_locs,
+        locations_exist,
+    } = check_inputs(engine.index(), initial, target, blocked)?;
+    if !locations_exist {
         return Ok(SolveResult::proven_unsolvable(root));
     }
-    let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
     let blocked_encoded: HashSet<u64> = blocked_locs.iter().map(|l| l.encode()).collect();
     let initial_pairs: Vec<(u32, LocationAddr)> = root.iter().collect();
 
@@ -203,7 +196,7 @@ fn solve_with_engine_impl(
     // no-ops there rather than mirroring something else.
     //
     // The test below is cardinality only, which is weaker than that: with
-    // `validate_target_assignment` already past, an equal-length target can
+    // `check_inputs` already past, an equal-length target can
     // still name a *different* qubit-id set than `root` (root `{0, 1}`,
     // target `{0, 2}`), and such a target is admitted here. Harmless rather
     // than wrong, because `AllAtTarget::is_goal` requires each target qubit
@@ -257,8 +250,8 @@ fn solve_with_engine_impl(
             .rev()
             .map(|layer| layer.inverse())
             .collect();
-        // `Config::new` cannot fail: `validate_target_assignment` already
-        // rejected duplicate qubit ids.
+        // `Config::new` cannot fail: `check_inputs` already rejected duplicate
+        // qubit ids.
         let goal_config = Config::new(target_pairs.iter().copied())?;
         // For lane-endpoint and occupancy semantics this is the check that
         // distinguishes a correct transform from a plausible-looking wrong
@@ -495,7 +488,7 @@ mod tests {
     use crate::search::move_search::MoveSearch;
     use crate::search::options::{BoundKind, EntropyOptions};
     use crate::search::result::SolveStatus;
-    use crate::test_utils::{chain_arch_json, example_arch_json, loc};
+    use crate::test_utils::{aliases_of_every_site, chain_arch_json, example_arch_json, loc};
     use std::sync::Arc;
 
     fn make_engine() -> Arc<SearchEngine> {
@@ -554,6 +547,26 @@ mod tests {
                 assert!(result.move_layers.is_empty());
                 assert_eq!(result.nodes_expanded, 0);
             }
+        }
+    }
+
+    /// An out-of-range `blocked` site blocks nothing, not even the real site it
+    /// would alias once packed.
+    #[test]
+    fn a_nonexistent_blocked_site_blocks_nothing() {
+        let aliases = aliases_of_every_site(2, 10);
+        for strategy in [Strategy::AStar, Strategy::PushRotate] {
+            let search = MoveSearch::new(
+                SolveOptions {
+                    strategy,
+                    ..SolveOptions::default()
+                },
+                Default::default(),
+            );
+            let result = TargetSolver::new(make_engine(), search)
+                .solve([(0, loc(0, 0))], [(0, loc(0, 5))], aliases.clone(), None)
+                .unwrap();
+            assert_eq!(result.status, SolveStatus::Solved, "{strategy:?}");
         }
     }
 
