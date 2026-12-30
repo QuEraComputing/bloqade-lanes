@@ -248,3 +248,24 @@ class TestPolicyRunnerSolve:
             assert result.move_layers == []
         finally:
             Path(path).unlink(missing_ok=True)
+
+    @pytest.mark.parametrize("bad", [(0, 0, 10), (0, 2, 0), (1, 0, 0)])
+    @pytest.mark.parametrize("bad_end", ["initial", "target", "both"])
+    def test_nonexistent_location_is_unsolvable(
+        self, bad: tuple[int, int, int], bad_end: str
+    ):
+        """The policy claims a solution, but no atom can be at a location the
+        architecture does not have, so the policy is not even run."""
+        path = write_policy(HALT_ONLY_POLICY)
+        here, nowhere = loc(0, 0, 1), loc(*bad)
+        initial = {0: loc(0, 0, 0), 1: here if bad_end == "target" else nowhere}
+        target = {0: loc(0, 0, 0), 1: here if bad_end == "initial" else nowhere}
+        try:
+            result = PolicyRunner(ARCH_JSON).solve(
+                initial=initial, target=target, blocked=[], policy_path=path
+            )
+            assert result.policy_status == "unsolvable"
+            assert result.move_layers == []
+            assert result.nodes_expanded == 0
+        finally:
+            Path(path).unlink(missing_ok=True)

@@ -69,7 +69,9 @@ pub enum PlanError {
     /// **Proof.** No solution exists: either the agent→subgraph assignment
     /// differs between the initial and goal placements (Algorithm 7 line 5 —
     /// the agent would have to leave the region Proposition 1 confines it
-    /// to), or no path to the target exists at all.
+    /// to), or no path to the target exists at all. An atom given no target
+    /// counts as targeted at its start, so for a partial target the proof is
+    /// about that goal only.
     #[error("instance is unsolvable: {reason} (qubit {qubit})")]
     Unsolvable { qubit: u32, reason: &'static str },
     /// **Proof.** A target was given for a qubit that is not in the initial
@@ -155,6 +157,20 @@ pub fn plan_with(
             return Err(PlanError::UnknownQubit { qubit });
         };
         goal[a as usize] = v;
+    }
+
+    // An atom with no target is sent back to its start, which may be another
+    // atom's target. No placement has both there, and the two would displace
+    // each other forever, without the move budget ever ending it. A different
+    // resting place may work, so this is a give-up, not a proof.
+    let mut goal_taken = vec![false; graph.len()];
+    for (a, &v) in goal.iter().enumerate() {
+        if std::mem::replace(&mut goal_taken[v], true) {
+            return Err(PlanError::Stuck {
+                qubit: qubit_of_agent[a],
+                reason: "an atom with no target starts on another atom's target",
+            });
+        }
     }
 
     // ── Algorithm 7 ────────────────────────────────────────────────

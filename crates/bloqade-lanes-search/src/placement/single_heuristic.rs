@@ -20,7 +20,8 @@ use crate::placement::cz_placement::{
     CandidateAttempt, CzPlacement, CzStage, PlacementBudget, PlacementResult, failed_stage_verdict,
 };
 use crate::placement::target_generator::{TargetContext, TargetGenerator, validate_candidate};
-use crate::primitives::config::{Config, ConfigError};
+use crate::primitives::config::ConfigError;
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::search::engine::SearchEngine;
 use crate::search::options::{EntropyOptions, SolveOptions};
 use crate::search::result::{SolveResult, SolveStatus};
@@ -106,7 +107,17 @@ pub(crate) fn solve_single_heuristic(
     max_expansions: Option<u32>,
 ) -> Result<PlacementResult, ConfigError> {
     let initial_pairs: Vec<(u32, LocationAddr)> = initial.into_iter().collect();
-    let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
+    let Inputs {
+        root,
+        blocked: blocked_locs,
+        locations_exist,
+        ..
+    } = check_inputs(engine.index(), initial_pairs.iter().copied(), [], blocked)?;
+    if !locations_exist {
+        return Ok(PlacementResult::single(SolveResult::proven_unsolvable(
+            root,
+        )));
+    }
     // `TargetGenerator` still takes parallel slices (the plan's open
     // decision 8), so the pairs are unzipped for it.
     let (controls, targets): (Vec<u32>, Vec<u32>) = pairs.iter().copied().unzip();
@@ -122,7 +133,6 @@ pub(crate) fn solve_single_heuristic(
     let candidates = target_generator.generate(&ctx);
 
     if candidates.is_empty() {
-        let root = Config::new(initial_pairs.iter().copied())?;
         return Ok(PlacementResult {
             result: SolveResult::unsolvable(root),
             chosen: None,
@@ -198,7 +208,7 @@ pub(crate) fn solve_single_heuristic(
                 ..failed
             }
         }
-        None => SolveResult::unsolvable(Config::new(initial_pairs.iter().copied())?),
+        None => SolveResult::unsolvable(root),
     };
 
     Ok(PlacementResult {
@@ -280,6 +290,45 @@ mod tests {
         assert_eq!(placed.result.status, SolveStatus::Solved);
         assert_eq!(placed.chosen, Some(1));
         assert_eq!(placed.candidates_tried(), 1);
+    }
+
+    /// Two words of three sites; site 2 of each word has no lanes.
+    const ISOLATED_SITES: &str =
+        include_str!("../../tests/fixtures/behaviour/arch/isolated_sites.json");
+
+    /// No plan moves an atom onto a site with no lanes, so a candidate that
+    /// asks for it is skipped rather than routed on the shared budget. An atom
+    /// that starts on such a site and stays there is no obstacle.
+    #[test]
+    fn a_candidate_no_lane_reaches_is_not_routed() {
+        let engine = Arc::new(SearchEngine::from_json_validated(ISOLATED_SITES).unwrap());
+        let place = |spectator: &[(u32, LocationAddr)]| {
+            let with_spectator =
+                |pair: [(u32, LocationAddr); 2]| [pair.as_slice(), spectator].concat();
+            let initial = with_spectator([(0, loc(0, 0)), (1, loc(0, 1))]);
+            let unreachable = if spectator.is_empty() {
+                with_spectator([(0, loc(0, 2)), (1, loc(1, 2))])
+            } else {
+                // The spectator holds site 2 of word 0, so send it to word 1's.
+                vec![(0, loc(1, 1)), (1, loc(0, 1)), (2, loc(1, 2))]
+            };
+            let good = with_spectator([(0, loc(1, 1)), (1, loc(0, 1))]);
+            SingleHeuristicCzPlacement::new(
+                TargetSolver::new(engine.clone(), MoveSearch::astar(1.0)),
+                Box::new(CandidateList(vec![unreachable, good])),
+            )
+            .place(
+                &CzStage::new(&initial, &[(0, 1)], &[]),
+                &PlacementBudget::new(Some(3)),
+            )
+            .unwrap()
+        };
+        for spectator in [&[][..], &[(2, loc(0, 2))]] {
+            let placed = place(spectator);
+            assert_eq!(placed.result.status, SolveStatus::Solved, "{spectator:?}");
+            assert_eq!(placed.chosen, Some(1), "{spectator:?}");
+            assert_eq!(placed.candidates_tried(), 1, "{spectator:?}");
+        }
     }
 
     /// When every candidate fails, the verdict describes the stage rather

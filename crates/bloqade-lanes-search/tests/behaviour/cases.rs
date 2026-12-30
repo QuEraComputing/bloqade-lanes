@@ -351,6 +351,7 @@ pub fn all() -> Vec<Case> {
     cases.extend(mirror_cases());
     cases.extend(bound_cases());
     cases.extend(edge_cases());
+    cases.extend(location_cases());
     cases.extend(knob_cases());
     cases.extend(false_unsolvable_cases());
     cases.extend(cz_cases());
@@ -1149,10 +1150,7 @@ fn edge_cases() -> Vec<Case> {
             "edge/partial_target/astar",
             logical(&[(0, loc(0, 0)), (1, loc(2, 0))], &[(0, loc(4, 0))]),
         ),
-        // Push and Rotate builds its goal from the target list alone, so an
-        // untargeted atom is missing from it and the replay check panics. A
-        // known bug: the golden records the panic, but it is not an
-        // expectation, so a fix only moves the golden.
+        // Push and Rotate sends an untargeted atom back to where it started.
         case(
             "edge/partial_target/push_rotate",
             ProblemSpec {
@@ -1160,7 +1158,189 @@ fn edge_cases() -> Vec<Case> {
                 ..logical(&[(0, loc(0, 0)), (1, loc(2, 0))], &[(0, loc(4, 0))])
             },
         ),
+        // Atom 0 has to give up its site for good, so the planner's goal for
+        // it cannot be met. That is no proof: A* solves this.
+        case(
+            "edge/partial_target/contested/astar",
+            route(
+                Arch::IsolatedSites,
+                Strategy::AStar,
+                placed(&[(0, loc(1, 1)), (1, loc(0, 0))]),
+                placed(&[(1, loc(1, 1))]),
+            ),
+        )
+        .expect(Expect {
+            status: Some(Status::Solved),
+            ..Expect::default()
+        }),
+        case(
+            "edge/partial_target/contested/push_rotate",
+            route(
+                Arch::IsolatedSites,
+                Strategy::PushRotate,
+                placed(&[(0, loc(1, 1)), (1, loc(0, 0))]),
+                placed(&[(1, loc(1, 1))]),
+            ),
+        )
+        .expect(Expect {
+            proven: Some(false),
+            ..Expect::default()
+        }),
     ]
+}
+
+/// Atoms on sites with no lanes, which exist and can hold an atom, and on
+/// locations the architecture does not have, which cannot.
+fn location_cases() -> Vec<Case> {
+    let isolated = loc(0, 2);
+    let nonexistent = loc(0, 3);
+    let unsolvable = |proven| Expect {
+        status: Some(Status::Unsolvable),
+        proven: Some(proven),
+        ..Expect::default()
+    };
+    let routed = |strategy, initial: &[(u32, Loc)], target: &[(u32, Loc)]| {
+        route(
+            Arch::IsolatedSites,
+            strategy,
+            placed(initial),
+            placed(target),
+        )
+    };
+    let stage_beside = |placement, strategy, spectator| ProblemSpec {
+        arch: Arch::IsolatedSites,
+        strategy,
+        knobs: Knobs::default(),
+        problem: Problem::CzStage {
+            placement,
+            initial: placed(&[(0, loc(0, 0)), (1, loc(0, 1)), (2, spectator)]),
+            pairs: vec![(0, 1)],
+            blocked: Vec::new(),
+            future: Vec::new(),
+        },
+        budget: BUDGET,
+    };
+    let single = || Placement::SingleHeuristic { candidates: None };
+
+    let mut cases = Vec::new();
+    // One hop on the site bus, past an atom that stays on an isolated site.
+    for strategy in [Strategy::AStar, Strategy::PushRotate] {
+        cases.push(
+            case(
+                format!("edge/isolated_site/stationary/{}", strategy.label()),
+                routed(
+                    strategy,
+                    &[(0, loc(0, 0)), (1, isolated)],
+                    &[(0, loc(0, 1)), (1, isolated)],
+                ),
+            )
+            .expect(solved_in(1)),
+        );
+    }
+    // Two hops on a budget of one expansion, so the fallback finishes it.
+    cases.push(
+        case(
+            "edge/isolated_site/stationary/astar_fallback",
+            ProblemSpec {
+                budget: Some(1),
+                ..routed(
+                    Strategy::AStar,
+                    &[(0, loc(0, 0)), (1, isolated)],
+                    &[(0, loc(1, 1)), (1, isolated)],
+                )
+            }
+            .knobs(Knobs {
+                fallback_push_rotate: true,
+                ..Knobs::default()
+            }),
+        )
+        .expect(solved_in(2)),
+    );
+    // No lane leaves an isolated site or reaches one, which is a proof.
+    cases.push(
+        case(
+            "edge/isolated_site/must_leave/push_rotate",
+            routed(Strategy::PushRotate, &[(0, isolated)], &[(0, loc(0, 1))]),
+        )
+        .expect(unsolvable(true)),
+    );
+    cases.push(
+        case(
+            "edge/isolated_site/must_enter/push_rotate",
+            routed(Strategy::PushRotate, &[(0, loc(0, 0))], &[(0, isolated)]),
+        )
+        .expect(unsolvable(true)),
+    );
+    // CZ stages with a spectator on an isolated site: it is in no one's way.
+    // The control reaches the target's partner in two hops.
+    for (name, placement, strategy) in [
+        ("single_heuristic", single(), Strategy::AStar),
+        ("loose_goal", Placement::LooseGoal, Strategy::Ids),
+        (
+            "receding_horizon",
+            Placement::RecedingHorizon,
+            Strategy::Ids,
+        ),
+        ("nohome", Placement::NoHome, Strategy::AStar),
+    ] {
+        cases.push(
+            case(
+                format!("edge/isolated_site/spectator/{name}"),
+                stage_beside(placement, strategy, isolated),
+            )
+            .expect(Expect {
+                status: Some(Status::Solved),
+                ..Expect::default()
+            }),
+        );
+    }
+    // The same stage with the spectator on a location that does not exist. No
+    // placement can start there, which is a proof.
+    for (name, placement, strategy) in [
+        ("single_heuristic", single(), Strategy::AStar),
+        ("loose_goal", Placement::LooseGoal, Strategy::Ids),
+        (
+            "receding_horizon",
+            Placement::RecedingHorizon,
+            Strategy::Ids,
+        ),
+        ("nohome", Placement::NoHome, Strategy::AStar),
+    ] {
+        cases.push(
+            case(
+                format!("edge/nonexistent_site/spectator/{name}"),
+                stage_beside(placement, strategy, nonexistent),
+            )
+            .expect(unsolvable(true)),
+        );
+    }
+    // The first candidate sends the pair to the isolated sites, where no lane
+    // goes. Routing it would spend the budget that the second one needs.
+    cases.push(
+        case(
+            "edge/isolated_site/unreachable_candidate/single_heuristic",
+            ProblemSpec {
+                arch: Arch::IsolatedSites,
+                strategy: Strategy::AStar,
+                knobs: Knobs::default(),
+                problem: Problem::CzStage {
+                    placement: Placement::SingleHeuristic {
+                        candidates: Some(vec![
+                            placed(&[(0, isolated), (1, loc(1, 2))]),
+                            placed(&[(0, loc(1, 1)), (1, loc(0, 1))]),
+                        ]),
+                    },
+                    initial: placed(&[(0, loc(0, 0)), (1, loc(0, 1))]),
+                    pairs: vec![(0, 1)],
+                    blocked: Vec::new(),
+                    future: Vec::new(),
+                },
+                budget: Some(3),
+            },
+        )
+        .expect(solved_in(2)),
+    );
+    cases
 }
 
 /// A CZ stage on the logical arch: four atoms on home (even) words, pairing

@@ -259,6 +259,9 @@ impl PyPolicyRunner {
     /// Returns:
     ///     PolicySolveResult with the policy terminal state, move layers,
     ///     goal configuration, and expansion count.
+    ///
+    /// If ``initial`` or ``target`` names a location the architecture does
+    /// not have, the policy is not run and the status is ``"unsolvable"``.
     #[pyo3(signature = (initial, target, blocked, policy_path, *, policy_params=None, max_expansions=None, timeout_s=None))]
     #[allow(clippy::too_many_arguments)]
     fn solve(

@@ -10,7 +10,8 @@ use std::fmt::Write as _;
 /// Which architecture a case runs on. The Gemini specs are the bundled ones.
 /// The rest live in `tests/fixtures/behaviour/arch/` and cover topologies
 /// Gemini does not have: snapshots of the crate's synthetic unit-test specs,
-/// plus `TwoZoneGrid`, written for this net.
+/// plus `TwoZoneGrid`, `SiteMappedWordBus` and `IsolatedSites`, written for
+/// this net.
 #[derive(Clone, Copy, Debug)]
 pub enum Arch {
     /// Gemini logical: 20 words of one site; word buses only; CZ pairs are
@@ -53,6 +54,11 @@ pub enum Arch {
     /// so it carries word 0's bottom row onto word 1's top row. Only sites 0
     /// and 1 of word 0 can board it.
     SiteMappedWordBus,
+    /// Two words of three sites, one above the other, and CZ partners. A site
+    /// bus joins sites 0 and 1 in each word and a word bus joins the words at
+    /// those sites, so the four form a square. Site 2 of each word exists but
+    /// has no lanes: an atom can sit there, and never leave.
+    IsolatedSites,
 }
 
 /// A location. Zone 0 unless built with [`zloc`].
