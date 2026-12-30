@@ -14,11 +14,11 @@ use crate::primitives::graph::MoveSet;
 pub enum SolveStatus {
     /// A solution was found.
     Solved,
-    /// The search exhausted its space without finding a solution.
+    /// The solver ruled out a plan or exhausted its search space.
     ///
-    /// **This is a proof only for a complete router.** From
+    /// A nonexistent endpoint rules out every plan before routing begins. From
     /// [`Strategy::PushRotate`](crate::search::options::Strategy::PushRotate) it
-    /// means no solution exists. From every search strategy it means no solution
+    /// means no solution exists. A drained search frontier means no solution
     /// exists *within the move vocabulary its generator offered* — and the
     /// heuristic generators deliberately offer less than the architecture
     /// allows: non-improving moves are pruned whenever an improving one exists,
@@ -123,8 +123,8 @@ impl SolveResult {
     ///
     /// Derived from [`termination`](Self::termination): exactly
     /// `matches!(termination, Termination::Exhausted { proof: true })`, and
-    /// `false` on every other path. Two things set it, neither of which
-    /// needs an exhaustive walk of the space:
+    /// `false` on every other path. The solver can prove impossibility up
+    /// front when an endpoint does not exist. Other proofs can come from
     ///
     /// * the **root certificate** — the incumbent's cost has reached
     ///   `h(root)`, which lower-bounds every legal plan because it depends
@@ -345,20 +345,23 @@ mod tests {
 
     #[test]
     fn solve_no_solution() {
-        let engine = SearchEngine::from_json(example_arch_json()).unwrap();
-        // Target a nonexistent location.
+        let spec = include_str!("../../tests/fixtures/behaviour/arch/isolated_sites.json");
+        let engine = SearchEngine::from_json_validated(spec).unwrap();
+        // Site 2 exists but has no lanes, so A* must exhaust its frontier.
         let result = solve_with_engine(
             &engine,
             &default_opts(),
             None,
             [(0, loc(0, 0))],
-            [(0, loc(99, 99))],
+            [(0, loc(0, 2))],
             std::iter::empty(),
             Some(100),
         )
         .unwrap();
 
-        assert_ne!(result.status, SolveStatus::Solved);
+        assert_eq!(result.status, SolveStatus::Unsolvable);
+        assert!(result.nodes_expanded > 0);
+        assert!(!result.proven());
         assert!(result.move_layers.is_empty());
     }
 
