@@ -137,7 +137,10 @@ jobs:
               execSync('git clean -fd 2>/dev/null || true');
 
               const branch = `release-${version.replace('.', '-')}`;
-              const backportBranch = `${branch}-backport-pr${prNum}`;
+              // Must not start with "release-": the production ruleset covers
+              // refs/heads/release-* and requires status checks even to create
+              // a branch, so GitHub rejects the push of such a name (GH013).
+              const backportBranch = `backport/pr${prNum}-to-${branch}`;
               try {
                 core.info(`Backporting PR #${prNum} (${commit}) to ${branch}`);
                 execSync(`git fetch origin ${branch}:${branch}`);

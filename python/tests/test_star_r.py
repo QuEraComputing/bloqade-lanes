@@ -221,7 +221,7 @@ def test_star_r_parameterized_axis_goes_through_physical_kernels():
 def test_symbolic_star_r_kernels_match_compile_time_folding(axis, theta):
     """The kernels a symbolic axis lowers to compute the same physical axis
     and angle as the constant-folding path, so the two paths cannot drift.
-    ``axis`` is in EliminateRz's convention (the negated logical axis)."""
+    ``axis`` is in the physical frame convention (the negated logical axis)."""
     physical_axis = steane_star_physical_axis(axis)
     physical_theta = steane_star_physical_theta(physical_axis, theta)
 
@@ -468,8 +468,8 @@ def test_compiled_star_r_implements_the_logical_gate(
     phys_axis = _numeric(local_r.axis_angle)
     phys_theta = _numeric(local_r.rotation_angle)
 
-    # EliminateRz moved the prefix's Rz past the gadget and dropped it; put it
-    # back to compare against the full logical circuit.
+    # EliminateLocalRz moved the prefix's Rz past the gadget and dropped it at
+    # the measurement; put it back to compare against the full logical circuit.
     gadget = _kron(
         [_r(phys_axis, phys_theta) if j in (4, 5, 6) else _I2 for j in range(7)]
     )

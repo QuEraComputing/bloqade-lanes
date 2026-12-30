@@ -7,6 +7,7 @@ from kirin import passes, rewrite
 from kirin.ir.method import Method
 
 from bloqade.lanes.analysis import layout, placement
+from bloqade.lanes.analysis.phase_frame import FrameConflictPolicy, SplitConflicts
 from bloqade.lanes.arch.gemini.logical import get_arch_spec as get_logical_arch_spec
 from bloqade.lanes.arch.gemini.logical.upstream import steane7_transversal_map
 from bloqade.lanes.arch.gemini.physical import get_arch_spec as get_physical_arch_spec
@@ -17,6 +18,7 @@ from bloqade.lanes.heuristics.physical.layout import (
 )
 from bloqade.lanes.heuristics.physical.movement import make_physical_placement_strategy
 from bloqade.lanes.passes import SequentialPlacePass, TransversalRewritePass
+from bloqade.lanes.rewrite.eliminate_local_rz import EliminateLocalRz
 from bloqade.lanes.rewrite.remove_debug import RemoveDebugStatements
 from bloqade.lanes.transform.native_to_place import (
     LogicalNativeToPlace,
@@ -57,6 +59,13 @@ class PhysicalPipeline:
     one terminal measure covering all allocated qubits, and that no statement
     the no-cloning analysis covers names the same qubit twice.
 
+    ``EliminateLocalRz`` commutes every Z rotation into the axis of a later
+    ``R`` and drops what is left at measurement. ``frame_conflict_policy``
+    decides what happens to an ``R`` whose atoms carry different phases. The
+    default, ``SplitConflicts``, splits it, and the emitted program then has no
+    ``LocalRz`` or ``GlobalRz``. ``DrainConflicts`` instead re-emits the
+    conflicting phases as ``LocalRz`` before the gate.
+
     ``arch_spec`` is the single source of truth: when ``layout_heuristic`` or
     ``placement_strategy`` are ``None`` (the default), they are constructed in
     ``emit`` using ``self.arch_spec``, guaranteeing consistency.  Pass explicit
@@ -68,6 +77,7 @@ class PhysicalPipeline:
     layout_heuristic: layout.LayoutHeuristicABC | None = None
     placement_strategy: placement.PlacementStrategyABC | None = None
     place_opt_type: type[passes.Pass] = field(default=SequentialPlacePass)
+    frame_conflict_policy: FrameConflictPolicy = field(default_factory=SplitConflicts)
 
     @property
     def resolved_layout_heuristic(self) -> layout.LayoutHeuristicABC:
@@ -125,6 +135,13 @@ class PhysicalPipeline:
             insert_initialize=False,
         ).emit(out, no_raise=no_raise)
 
+        EliminateLocalRz(
+            out.dialects,
+            arch_spec=self.arch_spec,
+            policy=self.frame_conflict_policy,
+            no_raise=no_raise,
+        )(out)
+
         return out
 
 
@@ -159,6 +176,15 @@ class LogicalPipeline:
     This minimizes a greedy estimate of transport time, including pickup/drop
     and palindrome returns, using minimum-time paths and legal parallel batches;
     it may take substantially longer than the default greedy layout.
+
+    ``EliminateLocalRz`` commutes every Z rotation into the axis of a later
+    ``R``. With ``transversal_rewrite`` it runs on the physical program, so it
+    also absorbs the STAR gadget's ``LocalRz`` on part of a block.
+    ``frame_conflict_policy`` decides what happens to an ``R`` whose atoms then
+    carry different phases. The default, ``SplitConflicts``, splits it, and the
+    emitted program then has no ``LocalRz`` or ``GlobalRz``.
+    ``DrainConflicts`` instead re-emits the conflicting phases as ``LocalRz``
+    before the gate.
     """
 
     arch_spec: ArchSpec = field(default_factory=get_logical_arch_spec)
@@ -167,6 +193,7 @@ class LogicalPipeline:
     place_opt_type: type[passes.Pass] = field(default=SequentialPlacePass)
     transversal_rewrite: bool = False
     simulation: bool = True
+    frame_conflict_policy: FrameConflictPolicy = field(default_factory=SplitConflicts)
 
     @property
     def resolved_layout_heuristic(self) -> layout.LayoutHeuristicABC:
@@ -223,9 +250,21 @@ class LogicalPipeline:
             insert_initialize=True,
         ).emit(out, no_raise=no_raise)
 
+        rz_arch_spec = self.arch_spec
         if self.transversal_rewrite:
             # If running this compilation for simulation purposes we
             # need to rewrite the logical initialize statement
             transversal_rewrites(out, rewrite_logical_initialize=self.simulation)
+            # The program is now physically addressed. The transversal map is
+            # the Gemini Steane expansion, so its address space is the Gemini
+            # physical spec's.
+            rz_arch_spec = get_physical_arch_spec()
+
+        EliminateLocalRz(
+            out.dialects,
+            arch_spec=rz_arch_spec,
+            policy=self.frame_conflict_policy,
+            no_raise=no_raise,
+        )(out)
 
         return out

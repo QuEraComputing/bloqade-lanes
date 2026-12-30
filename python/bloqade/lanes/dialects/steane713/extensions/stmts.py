@@ -48,7 +48,9 @@ class StarR(ir.Statement):
     axis, ``RewriteStarR`` pre-distorts both the physical axis and the angle so
     that the post-selected logical gate is still the requested rotation (see
     ``steane_star_r_physical``); the acceptance probability then depends on the
-    axis. ``EliminateRz`` shifts the axis to absorb a pending Z frame.
+    axis. ``EliminateLocalRz`` absorbs a pending Z frame into the axis on the
+    move program -- into the physical gadget's axis, after the transversal
+    rewrite.
     """
 
     traits = frozenset({lowering.FromPythonCall()})

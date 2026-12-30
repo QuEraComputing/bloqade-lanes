@@ -53,11 +53,9 @@ class InsertGates(AtomStateRewriter):
         self, node: move.LocalRz, atom_state: atom.AtomState
     ) -> rewrite_abc.RewriteResult:
 
-        qubit_ssa = self.get_qubit_ssa_from_locations(
-            atom_state, node.location_addresses
-        )
+        qubit_ssa = self.get_occupied_qubit_ssa(atom_state, node.location_addresses)
 
-        if not utils.no_none_elements_tuple(qubit_ssa):
+        if not qubit_ssa or not utils.no_none_elements_tuple(qubit_ssa):
             return rewrite_abc.RewriteResult()
 
         (zero := py.Constant(0.0)).insert_before(node)
@@ -85,11 +83,9 @@ class InsertGates(AtomStateRewriter):
     ) -> rewrite_abc.RewriteResult:
         # R -> U3: https://algassert.com/quirk#circuit={%22cols%22:[[%22QFT3%22],[%22inputA3%22,1,1,%22+=A3%22],[1,1,1,1,1,{%22id%22:%22Rzft%22,%22arg%22:%22-pi%20t%22}],[],[1,1,1,1,1,{%22id%22:%22Rxft%22,%22arg%22:%22-pi%20t^3%22}],[],[1,1,1,1,1,{%22id%22:%22Rzft%22,%22arg%22:%22pi%20t%22}],[1,1,1,%22%E2%80%A6%22,%22%E2%80%A6%22,%22%E2%80%A6%22],[1,1,1,1,1,{%22id%22:%22Rzft%22,%22arg%22:%22-pi%20t%20+%20pi/2%22}],[],[],[1,1,1,1,1,{%22id%22:%22Ryft%22,%22arg%22:%22pi%20t^3%22}],[],[1,1,1,1,1,{%22id%22:%22Rzft%22,%22arg%22:%22pi%20t%20-%20pi/2%22}]]}
 
-        qubit_ssa = self.get_qubit_ssa_from_locations(
-            atom_state, node.location_addresses
-        )
+        qubit_ssa = self.get_occupied_qubit_ssa(atom_state, node.location_addresses)
 
-        if not utils.no_none_elements_tuple(qubit_ssa):
+        if not qubit_ssa or not utils.no_none_elements_tuple(qubit_ssa):
             return rewrite_abc.RewriteResult()
 
         (quarter_turn := py.Constant(0.25)).insert_before(node)

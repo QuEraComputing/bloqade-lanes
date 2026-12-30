@@ -41,20 +41,20 @@ class RewriteSteaneTransversalCliffordAdjoints(rewrite_abc.RewriteRule):
 
 
 class RewriteSteaneStarRAxisConvention(rewrite_abc.RewriteRule):
-    """Negate each ``StarR`` axis into the convention ``EliminateRz`` works in.
+    """Negate each ``StarR`` axis into the physical frame convention.
 
     ``star_r``'s ``axis_angle`` is the *logical* axis. Under the transversal
-    rewrite the native Z frame ``EliminateRz`` absorbs is physical: logical
-    ``S`` is emitted as transversal ``S^dag`` (see
-    ``RewriteSteaneTransversalCliffordAdjoints``), so a physical frame
-    ``alpha`` is a logical ``Rz(-alpha)``, and absorbing it moves the logical
-    axis by ``+alpha``. ``EliminateRz``'s ``R`` handler subtracts the frame, so
-    storing ``-axis`` makes the one shared handler move the logical axis
-    correctly: ``-(axis) - alpha = -(axis + alpha)``.
+    rewrite Z frames are physical: logical ``S`` is emitted as transversal
+    ``S^dag`` (see ``RewriteSteaneTransversalCliffordAdjoints``), so a
+    physical frame ``alpha`` is a logical ``Rz(-alpha)``. Storing ``-axis``
+    puts the axis in that convention: absorbing a physical frame ``alpha``
+    gives ``-(axis) - alpha = -(axis + alpha)``, the logical axis moved by
+    ``+alpha`` as it should be.
 
     The STAR support also has ``Y_L = -Ybar`` on the code space, so at
     quarter-turn axes ``-axis`` is exactly the physical axis of the gadget.
     Other axes are pre-distorted from ``-axis`` by ``RewriteStarR``.
+    ``EliminateLocalRz`` absorbs frames afterwards, into the physical gadget.
 
     Mutates the operand in place, so ``Walk`` cannot revisit a rewritten node
     and negate it twice.
@@ -68,8 +68,8 @@ class RewriteSteaneStarRAxisConvention(rewrite_abc.RewriteRule):
         if (value := constant_float(axis)) is not None:
             negated: ir.Statement = py.Constant(-value)
         else:
-            # 0 - axis rather than USub: EliminateRz's dispatch is exhaustive
-            # and already registers BinOp as inert.
+            # 0 - axis rather than USub: the native EliminateRz's dispatch is
+            # exhaustive and registers BinOp, but not USub, as inert.
             (zero := py.Constant(0.0)).insert_before(node)
             negated = py.Sub(zero.result, axis)
         negated.insert_before(node)

@@ -302,6 +302,89 @@ def test_gate_rewrite_local_rz():
     assert_nodes(test_block, expected_block)
 
 
+def _rewrite_on_two_atoms(gate_node: move.LocalR | move.LocalRz):
+    """Lower ``gate_node`` with atoms 0 and 1 at (0, 0) and (1, 0)."""
+    test_block = ir.Block([gate_node])
+    physical_ssa_values = {0: (zero := ir.TestValue()), 1: (one := ir.TestValue())}
+    atom_state = atom.AtomState(
+        atom.AtomStateData.new({0: LocationAddress(0, 0), 1: LocationAddress(1, 0)})
+    )
+    frame: forward.ForwardFrame[atom.MoveExecution] = forward.ForwardFrame(
+        gate_node, entries={gate_node.result: atom_state}
+    )
+    rule = gates.InsertGates(
+        arch_spec=get_arch_spec(),
+        physical_ssa_values=physical_ssa_values,  # type: ignore
+        move_exec_analysis=frame,
+        initialize_kernel=initialize,
+    )
+    rewrite.Walk(rule).rewrite(test_block)
+    return test_block, zero, one
+
+
+# (2, 0) holds no atom.
+WITH_EMPTY_SITE = (LocationAddress(0, 0), LocationAddress(2, 0), LocationAddress(1, 0))
+
+
+def test_gate_rewrite_local_r_acts_on_the_atoms_it_reaches():
+    """A pulse on an empty site does nothing: the gate still acts on the
+    occupied sites, rather than being dropped whole."""
+    rotation_angle, axis_angle = ir.TestValue(), ir.TestValue()
+    gate_node = move.LocalR(
+        current_state=ir.TestValue(),
+        rotation_angle=rotation_angle,
+        axis_angle=axis_angle,
+        location_addresses=WITH_EMPTY_SITE,
+    )
+    test_block, zero, one = _rewrite_on_two_atoms(gate_node)
+
+    expected_block = ir.Block(
+        [
+            const_quarter := py.Constant(0.25),
+            phi := py.Sub(axis_angle, const_quarter.result),
+            lam := py.Sub(const_quarter.result, axis_angle),
+            reg := ilist.New((zero, one)),
+            squin.gate.stmts.U3(rotation_angle, phi.result, lam.result, reg.result),
+            gate_node,
+        ]
+    )
+    assert_nodes(test_block, expected_block)
+
+
+def test_gate_rewrite_local_rz_acts_on_the_atoms_it_reaches():
+    rotation_angle = ir.TestValue()
+    gate_node = move.LocalRz(
+        current_state=ir.TestValue(),
+        rotation_angle=rotation_angle,
+        location_addresses=WITH_EMPTY_SITE,
+    )
+    test_block, zero, one = _rewrite_on_two_atoms(gate_node)
+
+    expected_block = ir.Block(
+        [
+            const_zero := py.Constant(0.0),
+            reg := ilist.New((zero, one)),
+            squin.gate.stmts.U3(
+                const_zero.result, rotation_angle, const_zero.result, reg.result
+            ),
+            gate_node,
+        ]
+    )
+    assert_nodes(test_block, expected_block)
+
+
+def test_gate_rewrite_local_r_on_empty_sites_only_emits_nothing():
+    gate_node = move.LocalR(
+        current_state=ir.TestValue(),
+        rotation_angle=ir.TestValue(),
+        axis_angle=ir.TestValue(),
+        location_addresses=(LocationAddress(2, 0), LocationAddress(3, 0)),
+    )
+    test_block, _, _ = _rewrite_on_two_atoms(gate_node)
+
+    assert list(test_block.stmts) == [gate_node]
+
+
 def test_gate_rewrite_logical_initialize():
     state = ir.TestValue()
     theta = ir.TestValue()

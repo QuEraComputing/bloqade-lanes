@@ -21,8 +21,24 @@ class BenchmarkCase:
 
     case_id: str
     kernel: ir.Method
+    """The circuit for the physical pipeline, ending in squin's ``measure``."""
     tags: tuple[str, ...] = ()
     logical_initialize: bool = True
+    logical_kernel: ir.Method | None = None
+    """The same circuit for the logical pipeline, ending in the Gemini logical
+    ``terminal_measure`` -- the one measurement that pipeline accepts. ``None``
+    for a case the logical suite does not run."""
+
+    @property
+    def active_kernel(self) -> ir.Method:
+        """The kernel this case compiles in its current mode.
+
+        ``logical_kernel`` when ``logical_initialize`` is set and the case has
+        one, ``kernel`` otherwise.
+        """
+        if self.logical_initialize and self.logical_kernel is not None:
+            return self.logical_kernel
+        return self.kernel
 
 
 @dataclass(frozen=True)

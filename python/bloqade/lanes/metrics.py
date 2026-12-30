@@ -14,6 +14,7 @@ from bloqade.lanes.dialects import move
 from bloqade.lanes.heuristics.logical import layout as logical_layout
 from bloqade.lanes.noise_model import generate_logical_noise_model
 from bloqade.lanes.passes import SequentialPlacePass
+from bloqade.lanes.rewrite.eliminate_local_rz import EliminateLocalRz
 from bloqade.lanes.rewrite.move2squin.noise import LogicalNoiseModelABC
 from bloqade.lanes.transform import (
     LogicalNativeToPlace,
@@ -196,6 +197,9 @@ class Metrics:
         # expansion emits one lane per physical site), so the emit-time
         # atom analysis and noise insertion must run against the physical
         # arch spec — ``self.arch_spec`` (logical) only drives placement.
+        # Rz elimination runs here as it does in LogicalPipeline, so the
+        # fidelity estimate covers the pulses that pipeline emits.
+        EliminateLocalRz(move_mt.dialects, arch_spec=get_physical_arch_spec())(move_mt)
         transformer = MoveToSquinLogical(
             arch_spec=get_physical_arch_spec(),
             noise_model=noise_model,

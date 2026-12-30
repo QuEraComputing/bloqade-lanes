@@ -34,10 +34,17 @@ def test_estimate_fidelity_runs_for_logical_mode(monkeypatch):
         arch_spec: object
 
     class _FakeMoveMethod:
-        pass
+        dialects = object()
 
     class _FakePhysicalSquin:
         dialects = object()
+
+    class _FakeEliminateLocalRz:
+        def __init__(self, dialects, *, arch_spec):
+            calls["rz_arch_spec"] = arch_spec
+
+        def __call__(self, move_mt):
+            calls["rz_input"] = move_mt
 
     class _FakeGateFidelity:
         def __init__(self, min_value: float):
@@ -85,6 +92,9 @@ def test_estimate_fidelity_runs_for_logical_mode(monkeypatch):
         "benchmarks.harness.runner.MoveToSquinLogical", _FakeMoveToSquinLogical
     )
     monkeypatch.setattr(
+        "benchmarks.harness.runner.EliminateLocalRz", _FakeEliminateLocalRz
+    )
+    monkeypatch.setattr(
         "benchmarks.harness.runner.FidelityAnalysis", _FakeFidelityAnalysis
     )
 
@@ -113,6 +123,10 @@ def test_estimate_fidelity_runs_for_logical_mode(monkeypatch):
     assert squin_to_move_kwargs["transversal_rewrite"] is True
     assert "insert_return_moves" not in squin_to_move_kwargs
     assert calls["transversal_input"] is fake_move_mt
+    # Rz elimination runs as in LogicalPipeline, on the physically addressed
+    # program, so it needs the physical spec.
+    assert calls["rz_input"] is fake_move_mt
+    assert calls["rz_arch_spec"] == physical.get_arch_spec()
     assert calls["emit_move_mt"] is fake_move_mt
     assert calls["transform_noise_model"] is fake_noise_model
     assert calls["transform_add_noise"] is True

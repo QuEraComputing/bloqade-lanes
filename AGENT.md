@@ -108,6 +108,17 @@ Committed baselines:
 - `python/benchmarks/harness/latest_physical.csv`
 - `python/benchmarks/harness/latest_logical.csv`
 
+### Kernels
+
+Each kernel module under `python/benchmarks/kernels/<bucket>/` holds one
+`@squin.kernel` that ends in `squin.broadcast.measure` over every qubit. A
+case the logical suite runs needs a second kernel in the same module, under the
+temporary `@logical_kernel` decorator (`kernels/_logical.py`), that ends in
+`steane713.terminal_measure` instead. The logical pipeline accepts only that
+measurement, and a registry test fails if a logical-suite case lacks one.
+Without a terminal measurement, `EliminateLocalRz` writes the leftover Z frame
+back as `LocalRz`, which lowers the estimated fidelity.
+
 ### When to regenerate
 
 Regenerate whenever a change alters the deterministic benchmark metrics

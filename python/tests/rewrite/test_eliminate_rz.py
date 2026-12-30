@@ -16,6 +16,12 @@ from bloqade.lanes.dialects.steane713 import stmts as operations
 from bloqade.lanes.dialects.steane713.extensions import stmts as extensions
 from bloqade.lanes.rewrite.eliminate_rz import EliminateRz, EliminateRzError
 
+# The rule is deprecated (EliminateLocalRz replaced it in the pipelines); its
+# tests stay until it is removed, without the warning on every construction.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:Call to deprecated class EliminateRz:DeprecationWarning"
+)
+
 QUBIT = bloqade_types.QubitType
 
 
@@ -483,6 +489,11 @@ CASES = {
 }
 
 
+def test_constructing_the_rule_is_deprecated():
+    with pytest.deprecated_call(match="EliminateLocalRz"):
+        EliminateRz()
+
+
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_rewrite(case):
     test_block, expected_block = CASES[case]()
@@ -698,7 +709,10 @@ def test_star_rz_is_left_alone_silently(recwarn):
     star = extensions.StarRz(theta.result, reg.result)
     block = ir.Block([q, reg, theta, star])
 
-    rewrite.Walk(EliminateRz()).rewrite(block)
+    with pytest.deprecated_call():
+        rule = EliminateRz()
+    recwarn.clear()  # the rule's own deprecation, not the rewrite's
+    rewrite.Walk(rule).rewrite(block)
 
     assert star in list(block.stmts)
     assert not recwarn.list

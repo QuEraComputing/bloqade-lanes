@@ -59,7 +59,8 @@ def test_physical_state_prep_bus(step, site_pairs, dx):
             assert arch.get_lane_address(end, start) == lane.reverse()
             assert arch.get_endpoints(lane.reverse()) == (end, start)
 
-            # QLUE extracts to the inter-row midpoint, translates, then deposits.
+            # Hardware moves extract to the inter-row midpoint, translate, then
+            # deposit.
             x, y = arch.get_position(start)
             path = ((x, y), (x, y + 5), (x + dx, y + 5), (x + dx, y))
             assert arch.get_position(end) == path[-1]

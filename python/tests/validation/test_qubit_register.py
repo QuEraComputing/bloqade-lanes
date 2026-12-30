@@ -1,5 +1,6 @@
 """Tests for QubitRegisterValidation."""
 
+import pytest
 from bloqade.native.dialects import gate as native_gate
 from kirin import ir, types as kirin_types
 from kirin.dialects import func, ilist, py
@@ -7,6 +8,12 @@ from kirin.validation import ValidationSuite
 
 from bloqade import qubit as squin_qubit, squin, types as bloqade_types
 from bloqade.lanes.validation.qubit_register import QubitRegisterValidation
+
+# Deprecated with the native EliminateRz it guards; its tests stay until both
+# are removed, without the warning on every construction.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:Call to deprecated class QubitRegisterValidation:DeprecationWarning"
+)
 
 QUBIT = bloqade_types.QubitType
 
@@ -28,6 +35,11 @@ def _method(block: ir.Block) -> ir.Method:
 def _error_count(block: ir.Block) -> int:
     result = ValidationSuite([QubitRegisterValidation]).validate(_method(block))
     return 0 if result.is_valid else result.error_count()
+
+
+def test_constructing_the_validation_is_deprecated():
+    with pytest.deprecated_call(match="EliminateLocalRz"):
+        QubitRegisterValidation()
 
 
 def test_a_register_of_distinct_qubits_is_valid():

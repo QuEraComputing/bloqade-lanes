@@ -128,7 +128,7 @@ def test_rewrite_star_rz_to_physical_local_rz():
     expected_block.stmts.append(rotation_angle := py.Constant(0.5))
     expected_block.stmts.append(
         theta_star := func.Invoke(
-            (rotation_angle.result,), callee=transversal.steane_star_theta
+            (rotation_angle.result,), callee=transversal.steane_star_theta, purity=True
         )
     )
     expected_block.stmts.append(
@@ -241,7 +241,7 @@ def test_pass_rewrite_star_rz():
     expected_block.stmts.append(exp_angle := py.Constant(0.5))
     expected_block.stmts.append(
         theta_star := func.Invoke(
-            (exp_angle.result,), callee=transversal.steane_star_theta
+            (exp_angle.result,), callee=transversal.steane_star_theta, purity=True
         )
     )
     expected_block.stmts.append(

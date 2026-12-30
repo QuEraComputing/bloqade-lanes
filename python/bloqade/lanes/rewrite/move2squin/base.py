@@ -68,6 +68,26 @@ class AtomStateRewriter(rewrite_abc.RewriteRule):
 
         return tuple(map(get_qubit_ssa, location_addresses))
 
+    def get_occupied_qubit_ssa(
+        self,
+        atom_state: atom.AtomState,
+        location_addresses: tuple[LocationAddress, ...],
+    ) -> tuple[ir.SSAValue | None, ...]:
+        """Qubit SSA values of the occupied sites in ``location_addresses``.
+
+        A pulse on an empty site does nothing, so a local gate acts on the
+        atoms it does reach; noise insertion skips empty sites the same way.
+        An occupied site with no qubit SSA value still yields ``None``.
+        """
+        return self.get_qubit_ssa_from_locations(
+            atom_state,
+            tuple(
+                location
+                for location in location_addresses
+                if atom_state.data.get_qubit(location) is not None
+            ),
+        )
+
 
 @dataclass
 class CleanUpMoveDialect(rewrite_abc.RewriteRule):

@@ -1,5 +1,12 @@
 """Validate the qubit-register shape the post-unroll rewrite window assumes.
 
+**Deprecated since 0.14.1**, with the native ``EliminateRz`` whose
+precondition it checks, and to be removed in a later release. No pipeline runs
+it: ``NativeToPlaceBase`` runs it only ahead of post-unroll rules, and no stage
+adds any now that ``EliminateLocalRz`` commutes ``Rz`` on the move program,
+where atoms are identified by location rather than by register. Constructing
+``QubitRegisterValidation`` warns.
+
 **Why this exists.** A rewrite in that window that reasons *per qubit* -- as
 ``EliminateRz`` does, tracking accumulated Z rotation on each atom -- has to
 know which qubits a gate addresses. After ``AggressiveUnroll`` that is written
@@ -32,11 +39,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from deprecated import deprecated
 from kirin import ir
 from kirin.dialects import ilist
 from kirin.validation import ValidationPass
 
 
+@deprecated(
+    version="0.14.1",
+    reason=(
+        "It guards the deprecated native EliminateRz, and no pipeline runs it. "
+        "bloqade.lanes.rewrite.eliminate_local_rz.EliminateLocalRz replaces "
+        "that rule and needs no such validation."
+    ),
+)
 @dataclass
 class QubitRegisterValidation(ValidationPass):
     """Require every ``qubits`` operand to be an ``ilist.New`` of distinct qubits."""
