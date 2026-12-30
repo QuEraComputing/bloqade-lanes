@@ -581,6 +581,7 @@ use crate::placement::cz_placement::{
     CandidateAttempt, CzPlacement, CzStage, PlacementBudget, PlacementResult, failed_stage_verdict,
 };
 use crate::primitives::config::ConfigError;
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::search::engine::SearchEngine;
 use crate::search::move_search::MoveSearch;
 use crate::search::options::{EntropyOptions, SolveOptions, Strategy};
@@ -674,9 +675,6 @@ impl CzPlacement for NoHomeCzPlacement {
 }
 
 /// Shared implementation backing [`NoHomeCzPlacement`]'s [`CzPlacement::place`].
-///
-/// An atom starting on a location the architecture does not have makes the
-/// stage unsolvable, which is reported as a proof without searching.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn solve_nohome(
     engine: &SearchEngine,
@@ -694,10 +692,13 @@ pub(crate) fn solve_nohome(
     let opts = &upgraded_opts;
 
     let index = engine.index();
-    let initial: Vec<(u32, LocationAddr)> = initial.into_iter().collect();
-    let initial_exists = index.contains_placement(&initial);
-    let root = Config::new(initial)?;
-    if !initial_exists {
+    let Inputs {
+        root,
+        blocked: blocked_locs,
+        locations_exist,
+        ..
+    } = check_inputs(index, initial, [], blocked)?;
+    if !locations_exist {
         return Ok(PlacementResult::single(SolveResult::proven_unsolvable(
             root,
         )));
@@ -712,7 +713,6 @@ pub(crate) fn solve_nohome(
     {
         return Ok(PlacementResult::single(SolveResult::unsolvable(root)));
     }
-    let blocked_locs = index.existing_locations(blocked);
     let nh_cache = engine.nohome_cache();
 
     let has_returners = root
@@ -1353,39 +1353,6 @@ mod tests {
             assert_eq!(result.status, SolveStatus::Unsolvable, "{selection:?}");
             assert!(!result.proven(), "{selection:?}: {:?}", result.termination);
         }
-    }
-
-    /// A stage cannot start with an atom on a location that does not exist, so
-    /// that much is a proof. Site 65538 would alias the real site 2 once
-    /// packed, so the check has to see the caller's address. An out-of-range
-    /// `blocked` location is nowhere, so it blocks nothing.
-    #[test]
-    fn nonexistent_locations_are_checked_before_packing() {
-        let spec = include_str!("../../tests/fixtures/behaviour/arch/isolated_sites.json");
-        let engine = Arc::new(SearchEngine::from_json_validated(spec).unwrap());
-        let place = |spectator, blocked: &[LocationAddr]| {
-            let initial = [(0u32, loc(0, 0)), (1u32, loc(0, 1)), (2u32, spectator)];
-            NoHomeCzPlacement::new(
-                engine.clone(),
-                MoveSearch::astar(1.0),
-                NoHomeOptions::default(),
-            )
-            .place(
-                &CzStage::new(&initial, &[(0, 1)], blocked),
-                &PlacementBudget::new(Some(1000)),
-            )
-            .unwrap()
-            .result
-        };
-        assert_eq!(place(loc(0, 2), &[]).status, SolveStatus::Solved);
-        for nonexistent in [loc(0, 3), loc(2, 0), loc(0, 65538)] {
-            let result = place(nonexistent, &[]);
-            assert_eq!(result.status, SolveStatus::Unsolvable, "{nonexistent:?}");
-            assert!(result.proven(), "{nonexistent:?}");
-            assert_eq!(result.nodes_expanded, 0);
-        }
-        let blocked = crate::test_utils::aliases_of_every_site(2, 3);
-        assert_eq!(place(loc(0, 2), &blocked).status, SolveStatus::Solved);
     }
 
     /// A qubit in two pairs, or paired with itself, cannot be staged for

@@ -48,9 +48,10 @@ use crate::dsl::move_policy_dsl::graph_handle::{
     BuiltinOutcome, InsertOutcome, NodeStateMap, PolicyGraph, PolicyGraphInner,
 };
 use crate::dsl::move_policy_dsl::lib_move::{Ctx, LibMove};
-use crate::primitives::config::Config;
+use crate::primitives::config::{Config, ConfigError};
 use crate::primitives::distance::DistanceTable;
 use crate::primitives::graph::{MoveSet, NodeId, SearchGraph};
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::primitives::lane_index::LaneIndex;
 
 // ── public types ─────────────────────────────────────────────────────────
@@ -186,19 +187,16 @@ pub fn solve_with_policy(
     opts: PolicyOptions,
     observer: &mut dyn crate::dsl::move_policy_dsl::observer::MoveKernelObserver,
 ) -> Result<PolicyResult, DslError> {
-    // 1. Build initial / target / blocked sets.
-    let initial: Vec<(u32, LocationAddr)> = initial.into_iter().collect();
-    let target: Vec<(u32, LocationAddr)> = target.into_iter().collect();
-    let locations_exist = index.contains_placement(&initial) && index.contains_placement(&target);
-    let initial_cfg =
-        Config::new(initial).map_err(|e| DslError::BadPolicy(format!("initial config: {e}")))?;
-    let target_cfg =
-        Config::new(target).map_err(|e| DslError::BadPolicy(format!("target config: {e}")))?;
-    let blocked_set: HashSet<u64> = index
-        .existing_locations(blocked)
-        .iter()
-        .map(|l| l.encode())
-        .collect();
+    // 1. Check the request, and build initial / target / blocked sets.
+    let malformed = |e: ConfigError| DslError::BadPolicy(format!("solve request: {e}"));
+    let Inputs {
+        root: initial_cfg,
+        target,
+        blocked,
+        locations_exist,
+    } = check_inputs(&index, initial, target, blocked).map_err(malformed)?;
+    let target_cfg = Config::new(target).map_err(malformed)?;
+    let blocked_set: HashSet<u64> = blocked.iter().map(|l| l.encode()).collect();
     let target_pairs: Vec<(u32, u64)> = target_cfg.iter().map(|(q, l)| (q, l.encode())).collect();
 
     // 2. Distance table for lib.hop_distance / lib.time_distance.
@@ -1177,7 +1175,7 @@ def step(graph, gs, ctx, lib):
 
         let solve = |from: LocationAddr, to: LocationAddr| {
             let mut calls = Calls::default();
-            let result = solve_with_policy(
+            solve_with_policy(
                 [(0, loc(0, 0)), (1, from)],
                 [(0, loc(0, 0)), (1, to)],
                 // Real, and an alias of a real one that must not block it.
@@ -1189,12 +1187,11 @@ def step(graph, gs, ctx, lib):
                 },
                 &mut calls,
             )
-            .expect("solve");
-            (result, calls)
+            .map(|result| (result, calls))
         };
 
         let here = loc(0, 1);
-        let (result, calls) = solve(here, here);
+        let (result, calls) = solve(here, here).expect("solve");
         assert_eq!(result.status, PolicyStatus::Solved);
         assert_eq!((calls.inits, calls.steps), (1, 1));
         assert_eq!(calls.blocked, 1);
@@ -1205,7 +1202,7 @@ def step(graph, gs, ctx, lib):
                 (here, nonexistent),
                 (nonexistent, nonexistent),
             ] {
-                let (result, calls) = solve(from, to);
+                let (result, calls) = solve(from, to).expect("solve");
                 assert_eq!(
                     result.status,
                     PolicyStatus::Unsolvable,
@@ -1217,6 +1214,12 @@ def step(graph, gs, ctx, lib):
                 assert_eq!((calls.inits, calls.steps), (1, 0));
                 assert_eq!(calls.halts, [PolicyStatus::Unsolvable]);
             }
+        }
+
+        // Two atoms at one location are a malformed request, at either end.
+        for (from, to) in [(loc(0, 0), here), (here, loc(0, 0))] {
+            let err = solve(from, to).err().expect("malformed").to_string();
+            assert!(err.contains("solve request"), "{err}");
         }
     }
 }

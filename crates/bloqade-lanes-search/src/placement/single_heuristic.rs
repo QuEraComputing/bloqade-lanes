@@ -20,7 +20,8 @@ use crate::placement::cz_placement::{
     CandidateAttempt, CzPlacement, CzStage, PlacementBudget, PlacementResult, failed_stage_verdict,
 };
 use crate::placement::target_generator::{TargetContext, TargetGenerator, validate_candidate};
-use crate::primitives::config::{Config, ConfigError};
+use crate::primitives::config::ConfigError;
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::search::engine::SearchEngine;
 use crate::search::options::{EntropyOptions, SolveOptions};
 use crate::search::result::{SolveResult, SolveStatus};
@@ -106,7 +107,17 @@ pub(crate) fn solve_single_heuristic(
     max_expansions: Option<u32>,
 ) -> Result<PlacementResult, ConfigError> {
     let initial_pairs: Vec<(u32, LocationAddr)> = initial.into_iter().collect();
-    let blocked_locs = engine.index().existing_locations(blocked);
+    let Inputs {
+        root,
+        blocked: blocked_locs,
+        locations_exist,
+        ..
+    } = check_inputs(engine.index(), initial_pairs.iter().copied(), [], blocked)?;
+    if !locations_exist {
+        return Ok(PlacementResult::single(SolveResult::proven_unsolvable(
+            root,
+        )));
+    }
     // `TargetGenerator` still takes parallel slices (the plan's open
     // decision 8), so the pairs are unzipped for it.
     let (controls, targets): (Vec<u32>, Vec<u32>) = pairs.iter().copied().unzip();
@@ -122,7 +133,6 @@ pub(crate) fn solve_single_heuristic(
     let candidates = target_generator.generate(&ctx);
 
     if candidates.is_empty() {
-        let root = Config::new(initial_pairs.iter().copied())?;
         return Ok(PlacementResult {
             result: SolveResult::unsolvable(root),
             chosen: None,
@@ -198,7 +208,7 @@ pub(crate) fn solve_single_heuristic(
                 ..failed
             }
         }
-        None => SolveResult::unsolvable(Config::new(initial_pairs.iter().copied())?),
+        None => SolveResult::unsolvable(root),
     };
 
     Ok(PlacementResult {
@@ -280,25 +290,6 @@ mod tests {
         assert_eq!(placed.result.status, SolveStatus::Solved);
         assert_eq!(placed.chosen, Some(1));
         assert_eq!(placed.candidates_tried(), 1);
-    }
-
-    /// A `blocked` location that does not exist blocks nothing, even if it
-    /// would alias a real site once packed.
-    #[test]
-    fn a_nonexistent_blocked_location_blocks_nothing() {
-        let engine = Arc::new(SearchEngine::from_json(example_arch_json()).unwrap());
-        let initial = [(0u32, loc(0, 0)), (1u32, loc(1, 5))];
-        let blocked = crate::test_utils::aliases_of_every_site(2, 10);
-        let placed = SingleHeuristicCzPlacement::new(
-            TargetSolver::new(engine, MoveSearch::astar(1.0)),
-            Box::new(DefaultTargetGenerator),
-        )
-        .place(
-            &CzStage::new(&initial, &[(0, 1)], &blocked),
-            &PlacementBudget::new(Some(1000)),
-        )
-        .unwrap();
-        assert_eq!(placed.result.status, SolveStatus::Solved);
     }
 
     /// Two words of three sites; site 2 of each word has no lanes.

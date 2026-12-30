@@ -1792,7 +1792,7 @@ plan: 54798e346abed58c
 attempts: chosen=0 total=4 [0:solved/2, 1:solved/2]
 
 == edge/nonexistent_site/spectator/single_heuristic
-status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: false | termination: exhausted
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
 final: 0@0.0 1@0.1 2@0.3
 plan: cbf29ce484222325
 attempts: chosen=none total=0 []

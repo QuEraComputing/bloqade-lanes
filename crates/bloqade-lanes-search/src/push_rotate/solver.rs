@@ -18,10 +18,9 @@ use std::collections::{HashMap, HashSet};
 use bloqade_lanes_bytecode_core::arch::addr::LocationAddr;
 
 use crate::feasibility::graph::{LaneGraph, VertexId};
-use crate::primitives::config::{
-    Config, ConfigError, validate_initial_locations, validate_target_assignment,
-};
+use crate::primitives::config::ConfigError;
 use crate::primitives::graph::MoveSet;
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::primitives::lane_index::LaneIndex;
 use crate::push_rotate::heuristics::{DefaultHeuristics, PlanHeuristics};
 use crate::push_rotate::{PlanError, plan_with, schedule::schedule};
@@ -81,26 +80,26 @@ pub fn solve_push_rotate_with(
     budget: usize,
     heuristics: &dyn PlanHeuristics,
 ) -> Result<SolveResult, ConfigError> {
-    let root = Config::new(initial.iter().copied())?;
-    // Malformed requests are rejected before planning; see
-    // `validate_initial_locations` and `validate_target_assignment`.
-    validate_initial_locations(initial.iter().copied())?;
-    validate_target_assignment(target)?;
-    // No atom can be at a location that does not exist, so no plan can start
-    // or end with one there.
-    if !index.contains_placement(initial) || !index.contains_placement(target) {
+    let Inputs {
+        root,
+        target,
+        blocked,
+        locations_exist,
+    } = check_inputs(
+        index,
+        initial.iter().copied(),
+        target.iter().copied(),
+        blocked.iter().copied(),
+    )?;
+    if !locations_exist {
         return Ok(SolveResult::proven_unsolvable(root));
     }
 
     // Where every atom ends: at its target, or where it started if it has
     // none, since the planner puts an atom it displaced back.
-    let goal_config = root.with_moves(target);
+    let goal_config = root.with_moves(&target);
 
-    let blocked_set: HashSet<u64> = index
-        .existing_locations(blocked.iter().copied())
-        .iter()
-        .map(|l| l.encode())
-        .collect();
+    let blocked_set: HashSet<u64> = blocked.iter().map(|l| l.encode()).collect();
     let graph = LaneGraph::build(index, &blocked_set);
 
     // A site with no lanes has no vertex in the lane graph. An atom there can
@@ -116,8 +115,7 @@ pub fn solve_push_rotate_with(
     });
     let held_qubits: HashSet<u32> = held.iter().map(|&(qubit, _)| qubit).collect();
     let target: Vec<(u32, LocationAddr)> = target
-        .iter()
-        .copied()
+        .into_iter()
         .filter(|(qubit, _)| !held_qubits.contains(qubit))
         .collect();
 

@@ -162,10 +162,14 @@ impl PlacementResult {
 pub trait CzPlacement {
     /// Place and route one CZ stage.
     ///
+    /// An atom starting on a location the architecture does not have makes
+    /// the stage unsolvable, which is reported as a proof without searching. A
+    /// `stage.blocked` location that does not exist blocks nothing.
+    ///
     /// # Errors
     ///
-    /// Returns [`ConfigError`] if `stage.initial` is not a valid
-    /// configuration (for example, duplicate qubit IDs).
+    /// Returns [`ConfigError`] if `stage.initial` lists a qubit twice or puts
+    /// two qubits on one location.
     fn place(
         &self,
         stage: &CzStage<'_>,
@@ -176,6 +180,103 @@ pub trait CzPlacement {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    use crate::placement::loose_goal::LooseGoalCzPlacement;
+    use crate::placement::nohome::{NoHomeCzPlacement, NoHomeOptions};
+    use crate::placement::receding_horizon::{RecedingHorizonCzPlacement, RecedingHorizonOptions};
+    use crate::placement::single_heuristic::SingleHeuristicCzPlacement;
+    use crate::placement::target_generator::DefaultTargetGenerator;
+    use crate::search::engine::SearchEngine;
+    use crate::search::move_search::MoveSearch;
+    use crate::search::options::{EntanglingOptions, SolveOptions, Strategy};
+    use crate::search::target_solver::TargetSolver;
+    use crate::test_utils::{aliases_of_every_site, loc};
+
+    /// Every placement checks its inputs the same way, on the addresses the
+    /// caller passed. Site 65536 would alias the real site 0 once packed.
+    #[test]
+    fn every_placement_checks_its_inputs() {
+        // Two words of three sites; site 2 of each word has no lanes.
+        let spec = include_str!("../../tests/fixtures/behaviour/arch/isolated_sites.json");
+        let engine = Arc::new(SearchEngine::from_json_validated(spec).unwrap());
+        let astar = || MoveSearch::astar(1.0);
+        let ids = || {
+            MoveSearch::new(
+                SolveOptions {
+                    strategy: Strategy::Ids,
+                    ..SolveOptions::default()
+                },
+                Default::default(),
+            )
+        };
+        let entangling = EntanglingOptions::default;
+        let placements: [(&str, Box<dyn CzPlacement>); 4] = [
+            (
+                "single_heuristic",
+                Box::new(SingleHeuristicCzPlacement::new(
+                    TargetSolver::new(engine.clone(), astar()),
+                    Box::new(DefaultTargetGenerator),
+                )),
+            ),
+            (
+                "loose_goal",
+                Box::new(LooseGoalCzPlacement::new(
+                    engine.clone(),
+                    ids(),
+                    entangling(),
+                )),
+            ),
+            (
+                "receding_horizon",
+                Box::new(RecedingHorizonCzPlacement::new(
+                    engine.clone(),
+                    ids(),
+                    entangling(),
+                    RecedingHorizonOptions::default(),
+                )),
+            ),
+            (
+                "nohome",
+                Box::new(NoHomeCzPlacement::new(
+                    engine.clone(),
+                    astar(),
+                    NoHomeOptions::default(),
+                )),
+            ),
+        ];
+        for (name, placement) in placements {
+            let place = |spectator, blocked: &[LocationAddr]| {
+                let initial = [(0, loc(0, 0)), (1, loc(0, 1)), (2, spectator)];
+                placement
+                    .place(
+                        &CzStage::new(&initial, &[(0, 1)], blocked),
+                        &PlacementBudget::new(Some(2000)),
+                    )
+                    .map(|placed| placed.result)
+            };
+            let isolated = loc(0, 2);
+            let status = |blocked| place(isolated, blocked).unwrap().status;
+            assert_eq!(status(&[]), SolveStatus::Solved, "{name}");
+            let aliases = aliases_of_every_site(2, 3);
+            assert_eq!(status(&aliases), SolveStatus::Solved, "{name}");
+
+            for nonexistent in [loc(0, 3), loc(2, 0), loc(1, 65536)] {
+                let at = format!("{name}: {nonexistent:?}");
+                let result = place(nonexistent, &[]).unwrap();
+                assert_eq!(result.status, SolveStatus::Unsolvable, "{at}");
+                assert!(result.proven(), "{at}");
+                assert!(result.move_layers.is_empty(), "{at}");
+                assert_eq!(result.nodes_expanded, 0, "{at}");
+            }
+
+            let shared = place(loc(0, 1), &[]);
+            assert!(
+                matches!(shared, Err(ConfigError::DuplicateOccupancy { .. })),
+                "{name}: {shared:?}"
+            );
+        }
+    }
 
     /// One candidate out of budget makes the stage `BudgetExceeded`, however
     /// the others failed, and the verdict is never a proof.
