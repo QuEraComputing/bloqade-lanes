@@ -500,7 +500,8 @@ impl PySolveResult {
     /// the root certificate: the plan's cost reached `h(root)`, a lower bound on
     /// every legal plan, so none is cheaper -- including plans the generator
     /// would never have proposed. ``Proof.NO_PLAN``: no plan exists, as Push
-    /// and Rotate's completeness or an infinite root bound shows.
+    /// and Rotate's completeness, an infinite root bound, or an atom at a
+    /// location the architecture does not have shows.
     ///
     /// ``None`` is not "suboptimal" or "solvable", it is "unproven": most
     /// solves end on their expansion budget. Read it to tell a solver giving
