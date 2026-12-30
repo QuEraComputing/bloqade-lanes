@@ -488,6 +488,22 @@ impl LaneIndex {
         placement.iter().all(|(_, loc)| self.contains_location(loc))
     }
 
+    /// The locations of `blocked` that the architecture has.
+    ///
+    /// Nothing can be at the others, so they block nothing. Like
+    /// [`contains_placement`](Self::contains_placement), this has to see the
+    /// caller's addresses: once packed, an out-of-range one could block a real
+    /// location.
+    pub(crate) fn existing_locations(
+        &self,
+        blocked: impl IntoIterator<Item = LocationAddr>,
+    ) -> Vec<LocationAddr> {
+        blocked
+            .into_iter()
+            .filter(|loc| self.contains_location(loc))
+            .collect()
+    }
+
     /// Iterate all `(move_type, bus_id, zone_id, direction)` bus groups that have lanes.
     pub fn bus_groups(&self) -> impl Iterator<Item = (MoveType, u32, u32, Direction)> + '_ {
         self.lanes_by_triplet.keys().copied()

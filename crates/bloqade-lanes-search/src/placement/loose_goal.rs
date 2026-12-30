@@ -150,7 +150,7 @@ pub(crate) fn solve_loose_goal(
     if !initial_exists {
         return Ok(SolveResult::proven_unsolvable(root));
     }
-    let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
+    let blocked_locs = engine.index().existing_locations(blocked);
 
     // Reuse cached architecture-dependent data (built on first call).
     let cache = engine.entangling_cache();
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn a_nonexistent_initial_location_is_proven_unsolvable() {
         let engine = SearchEngine::from_json(example_arch_json()).unwrap();
-        let solve = |spectator| {
+        let solve = |spectator, blocked: &[LocationAddr]| {
             solve_loose_goal(
                 &engine,
                 &SolveOptions::default(),
@@ -297,15 +297,18 @@ mod tests {
                 &EntanglingOptions::default(),
                 [(0, loc(0, 0)), (1, loc(1, 5)), (2, spectator)],
                 &[(0, 1)],
-                [],
+                blocked.iter().copied(),
                 Some(2000),
                 &[],
             )
             .unwrap()
         };
-        assert_eq!(solve(loc(0, 4)).status, SolveStatus::Solved);
+        assert_eq!(solve(loc(0, 4), &[]).status, SolveStatus::Solved);
+        // A `blocked` location that does not exist blocks nothing.
+        let aliases = crate::test_utils::aliases_of_every_site(2, 10);
+        assert_eq!(solve(loc(0, 4), &aliases).status, SolveStatus::Solved);
         for nonexistent in [loc(0, 10), loc(2, 0), loc(1, 65536)] {
-            let result = solve(nonexistent);
+            let result = solve(nonexistent, &[]);
             assert_eq!(result.status, SolveStatus::Unsolvable, "{nonexistent:?}");
             assert!(result.proven(), "{nonexistent:?}");
             assert!(result.move_layers.is_empty());

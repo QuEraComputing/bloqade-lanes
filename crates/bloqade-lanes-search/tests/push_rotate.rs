@@ -440,6 +440,14 @@ fn a_target_off_the_carved_graph_is_a_proven_verdict() {
 /// lanes; site 2 of each word exists but has no lanes.
 const ISOLATED_SITES: &str = include_str!("fixtures/behaviour/arch/isolated_sites.json");
 
+fn loc(word_id: u32, site_id: u32) -> LocationAddr {
+    LocationAddr {
+        zone_id: 0,
+        word_id,
+        site_id,
+    }
+}
+
 /// Solve in word 0 of `arch_json`, with every location given by its site.
 fn solve_in_word_0(
     arch_json: &str,
@@ -447,11 +455,7 @@ fn solve_in_word_0(
     target: &[(u32, u32)],
     blocked: &[u32],
 ) -> SolveResult {
-    let at = |site_id| LocationAddr {
-        zone_id: 0,
-        word_id: 0,
-        site_id,
-    };
+    let at = |site_id| loc(0, site_id);
     let place = |pairs: &[(u32, u32)]| -> Vec<(u32, LocationAddr)> {
         pairs.iter().map(|&(q, s)| (q, at(s))).collect()
     };
@@ -1148,4 +1152,152 @@ mod solver_surface {
             "the fallback changed a result it should not have touched"
         );
     }
+}
+
+/// Two atoms at different addresses that pack to the same bits are not in each
+/// other's way: one of the addresses does not exist, and that is the verdict.
+/// Two atoms at one address are a malformed request, even if it does not
+/// exist.
+#[test]
+fn an_aliased_address_is_not_a_duplicate() {
+    let index = fixture(ISOLATED_SITES).index;
+    let good = [(0, loc(0, 0)), (1, loc(0, 1))];
+    let aliased = [(0, loc(0, 0)), (1, loc(0, 65536))];
+    for (initial, target) in [(good, aliased), (aliased, good), (aliased, aliased)] {
+        let result = solve_push_rotate(&index, &initial, &target, &[], 10_000)
+            .expect("the addresses are all different");
+        assert_eq!(result.status, SolveStatus::Unsolvable);
+        assert!(result.proven());
+    }
+
+    let twice = [(0, loc(0, 3)), (1, loc(0, 3))];
+    for (initial, target) in [(good, twice), (twice, good)] {
+        assert!(solve_push_rotate(&index, &initial, &target, &[], 10_000).is_err());
+    }
+}
+
+/// A `blocked` location that does not exist blocks nothing. Site 65537 would
+/// alias site 1, the target, and "prove" that it cannot be reached.
+#[test]
+fn a_nonexistent_blocked_location_blocks_nothing() {
+    let index = fixture(ISOLATED_SITES).index;
+    let result = solve_push_rotate(
+        &index,
+        &[(0, loc(0, 0))],
+        &[(0, loc(0, 1))],
+        &[loc(0, 65537), loc(0, 3)],
+        10_000,
+    )
+    .expect("well-formed request");
+    assert_eq!(result.status, SolveStatus::Solved);
+}
+
+/// An atom with no target ends where the plan leaves it, and is part of the
+/// goal placement like any other. It used to be left out, so that a good plan
+/// failed the replay check and panicked.
+#[test]
+fn an_untargeted_atom_is_part_of_the_goal() {
+    let index = fixture(ISOLATED_SITES).index;
+    let initial = [(0, loc(0, 0)), (1, loc(1, 0)), (2, loc(0, 2))];
+    let result = solve_push_rotate(&index, &initial, &[(0, loc(1, 1))], &[], 10_000)
+        .expect("well-formed request");
+    assert_eq!(result.status, SolveStatus::Solved);
+    assert_eq!(
+        result.goal_config.iter().collect::<Vec<_>>(),
+        [(0, loc(1, 1)), (1, loc(1, 0)), (2, loc(0, 2))]
+    );
+}
+
+/// Whether single moves along free lanes can take the atoms from `initial` to
+/// `target`, by trying every reachable placement. A shot moves each atom along
+/// one lane, so it reaches nothing that a sequence of single moves does not.
+fn reachable(graph: &LaneGraph, initial: &[u64], target: &[Option<u64>]) -> bool {
+    let mut seen = HashSet::from([initial.to_vec()]);
+    let mut queue = vec![initial.to_vec()];
+    while let Some(placement) = queue.pop() {
+        if placement
+            .iter()
+            .zip(target)
+            .all(|(at, goal)| goal.is_none_or(|goal| goal == *at))
+        {
+            return true;
+        }
+        for (atom, &at) in placement.iter().enumerate() {
+            let Some(vertex) = graph.vertex_of(at) else {
+                continue; // no lanes here
+            };
+            for &next in graph.neighbors(vertex) {
+                let next = graph.location_of(next);
+                if !placement.contains(&next) {
+                    let mut moved = placement.clone();
+                    moved[atom] = next;
+                    if seen.insert(moved.clone()) {
+                        queue.push(moved);
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Every placement of up to three atoms, against every total or partial
+/// target: a proof of unsolvability is only given where no plan exists, and a
+/// solution keeps every atom and meets every target.
+#[test]
+fn every_verdict_agrees_with_brute_force() {
+    let fx = fixture(ISOLATED_SITES);
+    let sites: Vec<LocationAddr> = (0..2)
+        .flat_map(|word| (0..3).map(move |site| loc(word, site)))
+        .collect();
+    let mut proofs = 0;
+    let mut plans = 0;
+    for occupied in 1u32..1 << sites.len() {
+        if occupied.count_ones() > 3 {
+            continue;
+        }
+        let initial: Vec<(u32, LocationAddr)> = sites
+            .iter()
+            .enumerate()
+            .filter(|(site, _)| occupied & (1 << site) != 0)
+            .enumerate()
+            .map(|(qubit, (_, &at))| (qubit as u32, at))
+            .collect();
+        // Each atom has one of the sites as its target, or none.
+        let choices = sites.len() + 1;
+        for code in 0..choices.pow(initial.len() as u32) {
+            let goals: Vec<Option<LocationAddr>> = (0..initial.len() as u32)
+                .map(|atom| sites.get(code / choices.pow(atom) % choices).copied())
+                .collect();
+            let target: Vec<(u32, LocationAddr)> = (0u32..)
+                .zip(&goals)
+                .filter_map(|(qubit, goal)| goal.map(|goal| (qubit, goal)))
+                .collect();
+            let Ok(result) = solve_push_rotate(&fx.index, &initial, &target, &[], 10_000) else {
+                continue; // two atoms with one target
+            };
+            let at = format!("{initial:?} -> {target:?}");
+            match result.status {
+                SolveStatus::Solved => {
+                    plans += 1;
+                    assert_eq!(result.goal_config.len(), initial.len(), "{at}");
+                    for &(qubit, goal) in &target {
+                        assert_eq!(result.goal_config.location_of(qubit), Some(goal), "{at}");
+                    }
+                }
+                SolveStatus::Unsolvable => {
+                    proofs += 1;
+                    assert!(result.proven(), "{at}");
+                    let from: Vec<u64> = initial.iter().map(|(_, at)| at.encode()).collect();
+                    let to: Vec<Option<u64>> = goals
+                        .iter()
+                        .map(|goal| goal.map(|at| at.encode()))
+                        .collect();
+                    assert!(!reachable(&fx.graph, &from, &to), "false proof: {at}");
+                }
+                SolveStatus::BudgetExceeded => assert!(!result.proven(), "{at}"),
+            }
+        }
+    }
+    assert!(proofs > 0 && plans > 0, "{proofs} proofs, {plans} plans");
 }

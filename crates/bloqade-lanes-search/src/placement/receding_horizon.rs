@@ -1312,7 +1312,7 @@ pub(crate) fn solve_receding_horizon(
     if !initial_exists {
         return Ok(SolveResult::proven_unsolvable(root));
     }
-    let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
+    let blocked_locs = engine.index().existing_locations(blocked);
 
     let cache = engine.entangling_cache();
     let dist_table = cache.dist_table.clone();
@@ -1837,7 +1837,7 @@ mod tests {
     #[test]
     fn a_nonexistent_initial_location_is_proven_unsolvable() {
         let engine = SearchEngine::from_json(example_arch_json()).unwrap();
-        let solve = |spectator, restarts| {
+        let solve = |spectator, blocked: &[LocationAddr], restarts| {
             solve_receding_horizon(
                 &engine,
                 &SolveOptions {
@@ -1850,16 +1850,20 @@ mod tests {
                 &RecedingHorizonOptions::default(),
                 [(0, loc(0, 0)), (1, loc(1, 5)), (2, spectator)],
                 &[(0, 1)],
-                [],
+                blocked.iter().copied(),
                 Some(5000),
                 &[],
             )
             .unwrap()
         };
         for restarts in [1, 2] {
-            assert_eq!(solve(loc(0, 4), restarts).status, SolveStatus::Solved);
+            assert_eq!(solve(loc(0, 4), &[], restarts).status, SolveStatus::Solved);
+            // A `blocked` location that does not exist blocks nothing.
+            let aliases = crate::test_utils::aliases_of_every_site(2, 10);
+            let result = solve(loc(0, 4), &aliases, restarts);
+            assert_eq!(result.status, SolveStatus::Solved);
             for nonexistent in [loc(0, 10), loc(2, 0), loc(1, 65536)] {
-                let result = solve(nonexistent, restarts);
+                let result = solve(nonexistent, &[], restarts);
                 assert_eq!(result.status, SolveStatus::Unsolvable, "{nonexistent:?}");
                 assert!(result.proven(), "{nonexistent:?}");
                 assert!(result.move_layers.is_empty());

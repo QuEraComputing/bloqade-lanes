@@ -69,7 +69,9 @@ pub enum PlanError {
     /// **Proof.** No solution exists: either the agent→subgraph assignment
     /// differs between the initial and goal placements (Algorithm 7 line 5 —
     /// the agent would have to leave the region Proposition 1 confines it
-    /// to), or no path to the target exists at all.
+    /// to), or no path to the target exists at all. An atom given no target
+    /// counts as targeted at its start, so for a partial target the proof is
+    /// about that goal only.
     #[error("instance is unsolvable: {reason} (qubit {qubit})")]
     Unsolvable { qubit: u32, reason: &'static str },
     /// **Proof.** A target was given for a qubit that is not in the initial

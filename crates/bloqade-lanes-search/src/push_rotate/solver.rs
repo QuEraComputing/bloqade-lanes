@@ -19,7 +19,7 @@ use bloqade_lanes_bytecode_core::arch::addr::LocationAddr;
 
 use crate::feasibility::graph::{LaneGraph, VertexId};
 use crate::primitives::config::{
-    Config, ConfigError, validate_initial_placement, validate_target_assignment,
+    Config, ConfigError, validate_initial_locations, validate_target_assignment,
 };
 use crate::primitives::graph::MoveSet;
 use crate::primitives::lane_index::LaneIndex;
@@ -52,6 +52,10 @@ pub const DEFAULT_MOVE_BUDGET: usize = 500_000;
 /// without it. If it is meant to leave, or if any location does not exist in
 /// the architecture, the result is a proven [`SolveStatus::Unsolvable`].
 ///
+/// An atom with no target may be moved out of the way, and is put back where it
+/// started. That is the planner's choice, not part of the request, so when it
+/// finds no plan for such a request, the result is not a proof.
+///
 /// # Errors
 ///
 /// Returns [`ConfigError`] for a malformed request, rejected before any
@@ -79,8 +83,8 @@ pub fn solve_push_rotate_with(
 ) -> Result<SolveResult, ConfigError> {
     let root = Config::new(initial.iter().copied())?;
     // Malformed requests are rejected before planning; see
-    // `validate_initial_placement` and `validate_target_assignment`.
-    validate_initial_placement(&root)?;
+    // `validate_initial_locations` and `validate_target_assignment`.
+    validate_initial_locations(initial.iter().copied())?;
     validate_target_assignment(target)?;
     // No atom can be at a location that does not exist, so no plan can start
     // or end with one there.
@@ -88,14 +92,21 @@ pub fn solve_push_rotate_with(
         return Ok(SolveResult::proven_unsolvable(root));
     }
 
-    let blocked_set: HashSet<u64> = blocked.iter().map(|l| l.encode()).collect();
+    // Where every atom ends: at its target, or where it started if it has
+    // none, since the planner puts an atom it displaced back.
+    let goal_config = root.with_moves(target);
+
+    let blocked_set: HashSet<u64> = index
+        .existing_locations(blocked.iter().copied())
+        .iter()
+        .map(|l| l.encode())
+        .collect();
     let graph = LaneGraph::build(index, &blocked_set);
 
     // A site with no lanes has no vertex in the lane graph. An atom there can
     // never move, and no other atom can ever meet it, so one that is meant to
-    // stay (or has no target) takes no part in the plan: set it aside, and put
-    // it back in the goal below. One that is meant to leave is kept, and ends
-    // up in the proof that follows.
+    // stay (or has no target) takes no part in the plan. One that is meant to
+    // leave is kept, and ends up in the proof that follows.
     let goal_of: HashMap<u32, LocationAddr> = target.iter().copied().collect();
     let (held, initial): (Vec<_>, Vec<_>) = initial.iter().copied().partition(|&(qubit, loc)| {
         let enc = loc.encode();
@@ -142,6 +153,17 @@ pub fn solve_push_rotate_with(
             // path in the target solver promotes this status over the
             // search's own verdict precisely because it is a proof.
             let status = match e {
+                // Not proven when an atom has no target. The planner sends
+                // such an atom back to where it started, so its verdict is
+                // about that goal, and another resting place for the atom may
+                // still work.
+                PlanError::Unsolvable { .. }
+                    if initial
+                        .iter()
+                        .any(|(qubit, _)| !goal_of.contains_key(qubit)) =>
+                {
+                    SolveStatus::BudgetExceeded
+                }
                 // Proven: subgraph confinement differs between initial and
                 // goal, or no path to a target exists at all.
                 PlanError::Unsolvable { .. } => SolveStatus::Unsolvable,
@@ -180,13 +202,6 @@ pub fn solve_push_rotate_with(
         .iter()
         .map(|b| MoveSet::new(b.lanes.to_vec()))
         .collect();
-
-    let goal_config = Config::new(
-        target_v
-            .iter()
-            .map(|&(q, v)| (q, LocationAddr::decode(graph.location_of(v))))
-            .chain(held),
-    )?;
 
     // Same contract as the frontier drivers (see `search::verify`): the
     // packaged plan is replayed through the canonical execution model before

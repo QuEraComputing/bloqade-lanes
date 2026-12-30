@@ -194,7 +194,11 @@ pub fn solve_with_policy(
         Config::new(initial).map_err(|e| DslError::BadPolicy(format!("initial config: {e}")))?;
     let target_cfg =
         Config::new(target).map_err(|e| DslError::BadPolicy(format!("target config: {e}")))?;
-    let blocked_set: HashSet<u64> = blocked.into_iter().map(|l| l.encode()).collect();
+    let blocked_set: HashSet<u64> = index
+        .existing_locations(blocked)
+        .iter()
+        .map(|l| l.encode())
+        .collect();
     let target_pairs: Vec<(u32, u64)> = target_cfg.iter().map(|(q, l)| (q, l.encode())).collect();
 
     // 2. Distance table for lib.hop_distance / lib.time_distance.
@@ -1145,12 +1149,17 @@ def step(graph, gs, ctx, lib):
         #[derive(Default)]
         struct Calls {
             inits: usize,
+            blocked: usize,
             steps: usize,
             halts: Vec<PolicyStatus>,
         }
         impl crate::dsl::move_policy_dsl::observer::MoveKernelObserver for Calls {
-            fn on_init(&mut self, _: &crate::dsl::move_policy_dsl::observer::PolicyGraphSnapshot) {
+            fn on_init(
+                &mut self,
+                snapshot: &crate::dsl::move_policy_dsl::observer::PolicyGraphSnapshot,
+            ) {
                 self.inits += 1;
+                self.blocked = snapshot.blocked_count;
             }
             fn on_step(
                 &mut self,
@@ -1171,7 +1180,8 @@ def step(graph, gs, ctx, lib):
             let result = solve_with_policy(
                 [(0, loc(0, 0)), (1, from)],
                 [(0, loc(0, 0)), (1, to)],
-                [],
+                // Real, and an alias of a real one that must not block it.
+                [loc(1, 1), loc(1, 65538)],
                 index.clone(),
                 PolicyOptions {
                     policy_path: path.clone(),
@@ -1187,6 +1197,7 @@ def step(graph, gs, ctx, lib):
         let (result, calls) = solve(here, here);
         assert_eq!(result.status, PolicyStatus::Solved);
         assert_eq!((calls.inits, calls.steps), (1, 1));
+        assert_eq!(calls.blocked, 1);
 
         for nonexistent in [loc(0, 10), loc(2, 0), loc(1, 65536)] {
             for (from, to) in [

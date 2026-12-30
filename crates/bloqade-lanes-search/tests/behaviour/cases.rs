@@ -1150,10 +1150,7 @@ fn edge_cases() -> Vec<Case> {
             "edge/partial_target/astar",
             logical(&[(0, loc(0, 0)), (1, loc(2, 0))], &[(0, loc(4, 0))]),
         ),
-        // Push and Rotate builds its goal from the target list alone, so an
-        // untargeted atom is missing from it and the replay check panics. A
-        // known bug: the golden records the panic, but it is not an
-        // expectation, so a fix only moves the golden.
+        // Push and Rotate sends an untargeted atom back to where it started.
         case(
             "edge/partial_target/push_rotate",
             ProblemSpec {
@@ -1161,6 +1158,34 @@ fn edge_cases() -> Vec<Case> {
                 ..logical(&[(0, loc(0, 0)), (1, loc(2, 0))], &[(0, loc(4, 0))])
             },
         ),
+        // Atom 0 has to give up its site for good, so the planner's goal for
+        // it cannot be met. That is no proof: A* solves this.
+        case(
+            "edge/partial_target/contested/astar",
+            route(
+                Arch::IsolatedSites,
+                Strategy::AStar,
+                placed(&[(0, loc(1, 1)), (1, loc(0, 0))]),
+                placed(&[(1, loc(1, 1))]),
+            ),
+        )
+        .expect(Expect {
+            status: Some(Status::Solved),
+            ..Expect::default()
+        }),
+        case(
+            "edge/partial_target/contested/push_rotate",
+            route(
+                Arch::IsolatedSites,
+                Strategy::PushRotate,
+                placed(&[(0, loc(1, 1)), (1, loc(0, 0))]),
+                placed(&[(1, loc(1, 1))]),
+            ),
+        )
+        .expect(Expect {
+            proven: Some(false),
+            ..Expect::default()
+        }),
     ]
 }
 
@@ -1256,6 +1281,7 @@ fn location_cases() -> Vec<Case> {
             Placement::RecedingHorizon,
             Strategy::Ids,
         ),
+        ("nohome", Placement::NoHome, Strategy::AStar),
     ] {
         cases.push(
             case(
@@ -1269,9 +1295,9 @@ fn location_cases() -> Vec<Case> {
         );
     }
     // The same stage with the spectator on a location that does not exist. No
-    // placement can start there. The loose-goal placements check that before
-    // they search, so it is a proof; the single-heuristic placement finds no
-    // valid candidate, which is not.
+    // placement can start there. The other placements check that before they
+    // search, so it is a proof; the single-heuristic placement finds no valid
+    // candidate, which is not.
     for (name, placement, strategy, proven) in [
         ("single_heuristic", single(), Strategy::AStar, false),
         ("loose_goal", Placement::LooseGoal, Strategy::Ids, true),
@@ -1281,6 +1307,7 @@ fn location_cases() -> Vec<Case> {
             Strategy::Ids,
             true,
         ),
+        ("nohome", Placement::NoHome, Strategy::AStar, true),
     ] {
         cases.push(
             case(
@@ -1290,6 +1317,32 @@ fn location_cases() -> Vec<Case> {
             .expect(unsolvable(proven)),
         );
     }
+    // The first candidate sends the pair to the isolated sites, where no lane
+    // goes. Routing it would spend the budget that the second one needs.
+    cases.push(
+        case(
+            "edge/isolated_site/unreachable_candidate/single_heuristic",
+            ProblemSpec {
+                arch: Arch::IsolatedSites,
+                strategy: Strategy::AStar,
+                knobs: Knobs::default(),
+                problem: Problem::CzStage {
+                    placement: Placement::SingleHeuristic {
+                        candidates: Some(vec![
+                            placed(&[(0, isolated), (1, loc(1, 2))]),
+                            placed(&[(0, loc(1, 1)), (1, loc(0, 1))]),
+                        ]),
+                    },
+                    initial: placed(&[(0, loc(0, 0)), (1, loc(0, 1))]),
+                    pairs: vec![(0, 1)],
+                    blocked: Vec::new(),
+                    future: Vec::new(),
+                },
+                budget: Some(3),
+            },
+        )
+        .expect(solved_in(2)),
+    );
     cases
 }
 
