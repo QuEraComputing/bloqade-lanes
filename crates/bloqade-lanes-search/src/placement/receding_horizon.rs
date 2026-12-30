@@ -1205,6 +1205,7 @@ fn merge_fallback(
 use crate::placement::cz_placement::{CzPlacement, CzStage, PlacementBudget, PlacementResult};
 use crate::placement::loose_goal::solve_loose_goal;
 use crate::primitives::config::ConfigError;
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::search::engine::SearchEngine;
 use crate::search::move_search::MoveSearch;
 
@@ -1303,8 +1304,15 @@ pub(crate) fn solve_receding_horizon(
 ) -> Result<SolveResult, ConfigError> {
     use rayon::prelude::*;
 
-    let root = Config::new(initial)?;
-    let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
+    let Inputs {
+        root,
+        blocked: blocked_locs,
+        locations_exist,
+        ..
+    } = check_inputs(engine.index(), initial, [], blocked)?;
+    if !locations_exist {
+        return Ok(SolveResult::proven_unsolvable(root));
+    }
 
     let cache = engine.entangling_cache();
     let dist_table = cache.dist_table.clone();

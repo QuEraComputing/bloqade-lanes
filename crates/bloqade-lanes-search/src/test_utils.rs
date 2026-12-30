@@ -11,6 +11,14 @@ pub fn loc(word: u32, site: u32) -> LocationAddr {
     }
 }
 
+/// An out-of-range address for every site of the first `words` words, each of
+/// which packs to the same bits as the real site.
+pub fn aliases_of_every_site(words: u32, sites: u32) -> Vec<LocationAddr> {
+    (0..words)
+        .flat_map(|word| (0..sites).map(move |site| loc(word, site + 65536)))
+        .collect()
+}
+
 /// Create a forward site-bus [`LaneAddr`] with specified word, site, and bus.
 pub fn lane(word: u32, site: u32, bus: u32) -> LaneAddr {
     LaneAddr {

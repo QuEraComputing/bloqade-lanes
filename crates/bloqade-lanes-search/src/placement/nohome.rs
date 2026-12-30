@@ -581,6 +581,7 @@ use crate::placement::cz_placement::{
     CandidateAttempt, CzPlacement, CzStage, PlacementBudget, PlacementResult, failed_stage_verdict,
 };
 use crate::primitives::config::ConfigError;
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::search::engine::SearchEngine;
 use crate::search::move_search::MoveSearch;
 use crate::search::options::{EntropyOptions, SolveOptions, Strategy};
@@ -690,7 +691,18 @@ pub(crate) fn solve_nohome(
     let upgraded_opts = opts.upgraded_for_entangling();
     let opts = &upgraded_opts;
 
-    let root = Config::new(initial)?;
+    let index = engine.index();
+    let Inputs {
+        root,
+        blocked: blocked_locs,
+        locations_exist,
+        ..
+    } = check_inputs(index, initial, [], blocked)?;
+    if !locations_exist {
+        return Ok(PlacementResult::single(SolveResult::proven_unsolvable(
+            root,
+        )));
+    }
     // A qubit in two pairs (or paired with itself) cannot sit on two partner
     // sites at once, so no target stages every pair. Refuse it here, before
     // one pair's destination can overwrite the other's in a candidate.
@@ -701,9 +713,7 @@ pub(crate) fn solve_nohome(
     {
         return Ok(PlacementResult::single(SolveResult::unsolvable(root)));
     }
-    let blocked_locs: Vec<LocationAddr> = blocked.into_iter().collect();
     let nh_cache = engine.nohome_cache();
-    let index = engine.index();
 
     let has_returners = root
         .iter()
@@ -1325,9 +1335,9 @@ mod tests {
             .result
     }
 
-    /// A failed stage never claims that no plan exists. The candidates vary
-    /// only which qubit of each pair moves, which is not every way to stage
-    /// it: a pair can also go to any free entangling slot. Sites 0 and 1 can
+    /// A stage whose candidates all fail never claims that no plan exists.
+    /// They vary only which qubit of each pair moves, which is not every way
+    /// to stage it: a pair can also go to any free entangling slot. Sites 0 and 1 can
     /// never pair on the example arch, and Push and Rotate proves each
     /// candidate unroutable, yet no selection reports that as the stage's
     /// proof.

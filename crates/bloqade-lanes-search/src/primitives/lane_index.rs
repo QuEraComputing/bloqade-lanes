@@ -348,6 +348,11 @@ impl LaneIndex {
         self.arch_spec.sites_per_word()
     }
 
+    /// Check the full architecture, including sites with no incident lanes.
+    pub(crate) fn contains_location(&self, loc: &LocationAddr) -> bool {
+        self.arch_spec.check_location(loc).is_none()
+    }
+
     /// The CZ partner of `loc`, or `None` if `loc` is not an entangling site.
     pub fn cz_partner(&self, loc: &LocationAddr) -> Option<LocationAddr> {
         self.arch_spec.get_cz_partner(loc)

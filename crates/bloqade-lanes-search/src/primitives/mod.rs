@@ -10,6 +10,7 @@ pub mod config;
 pub mod context;
 pub mod distance;
 pub mod graph;
+pub(crate) mod inputs;
 pub mod lane_index;
 pub(crate) mod ordering;
 pub mod path;

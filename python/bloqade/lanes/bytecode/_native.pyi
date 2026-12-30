@@ -2965,6 +2965,9 @@ class PolicyRunner:
         Returns:
             PolicySolveResult with the policy terminal state, move layers,
             goal configuration, and expansion count.
+
+        If ``initial`` or ``target`` names a location the architecture does
+        not have, the policy is not run and the status is ``"unsolvable"``.
         """
         ...
 
