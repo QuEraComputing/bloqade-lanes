@@ -2,7 +2,7 @@
 
 The analysis models what happens to the program once every ``LocalRz`` and
 ``GlobalRz`` has been deleted and its angle carried forward instead, as a
-pending *frame* on the atoms it acted on. Two exact identities do all the work
+pending *frame* on the atoms it acted on. Two exact identities do most of the work
 (angles in turns)::
 
     R(phi, theta) . Rz(alpha) = Rz(alpha) . R(phi - alpha, theta)
@@ -11,6 +11,16 @@ pending *frame* on the atoms it acted on. Two exact identities do all the work
 so a frame passes through ``CZ`` unchanged and is absorbed into the axis of
 each later ``R``. Whatever is left at a Z-basis measurement is dropped.
 
+One axis can absorb only one phase, so an ``R`` whose atoms carry different
+phases has to be split, or some of the phases drained first. A half turn is the
+exception. It anticommutes with Z, which gives a third identity, for *any*
+``beta``::
+
+    R(phi, 1/2) . Rz(alpha) = Rz(2 * beta - alpha) . R(phi - beta, 1/2)
+
+One ``beta`` then serves every atom: the gate stays one pulse, and each atom's
+phase ``alpha`` becomes ``2 * beta - alpha``.
+
 **Frames belong to atoms, not locations.** Atoms move, so the frame is keyed by
 atom id and follows each atom through ``move.Move``. The location -> atom
 lookup comes from :class:`~bloqade.lanes.analysis.atom.AtomInterpreter`, whose
@@ -18,14 +28,13 @@ converged entries the caller passes in; this analysis re-implements no move
 semantics of its own.
 
 **The analysis decides; the rewrite only applies.** Everything the rewrite
-needs is recorded here, before any IR changes: the groups each ``R`` gate
-splits into (:attr:`PhaseFrameAnalysis.gates`), the ``R`` gates by a whole
-number of turns it deletes (:attr:`PhaseFrameAnalysis.identities`), and the
-``LocalRz`` to re-emit before a statement (:attr:`PhaseFrameAnalysis.drains`).
-A drain changes every
-frame after it, so the policy that chooses one
-(:class:`~.policy.FrameConflictPolicy`) is consulted here, in program order,
-rather than by the rewrite afterwards.
+needs is recorded here, before any IR changes: the axis shift of each ``R``
+gate, or the groups it splits into (:attr:`PhaseFrameAnalysis.gates`), the
+``R`` gates by a whole number of turns it deletes
+(:attr:`PhaseFrameAnalysis.identities`), and the ``LocalRz`` to re-emit before a
+statement (:attr:`PhaseFrameAnalysis.drains`). A drain changes every frame after
+it, so the policy that chooses one (:class:`~.policy.FrameConflictPolicy`) is
+consulted here, in program order, rather than by the rewrite afterwards.
 
 **Two kinds of failure.** A *barrier* is a statement on the state chain that
 this analysis has no rule for, or that a pending frame makes invalid (a
@@ -47,6 +56,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from fractions import Fraction
 from typing import Self
 
 from kirin import ir
@@ -81,6 +91,8 @@ from .policy import (
 )
 
 __all__ = ["PhaseFrameAnalysis", "PhaseFrameError"]
+
+_HALF_TURN = Phase(Fraction(1, 2))
 
 
 class PhaseFrameError(ir.ValidationError):
@@ -141,8 +153,14 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
     """Drain the whole frame before each measurement instead of dropping the
     measured atoms' phases. See ``EliminateLocalRz.flush_residual``."""
 
+    reflect_half_turns: bool = field(default=True, kw_only=True)
+    """Keep a half turn whose atoms disagree as one pulse, instead of asking
+    :attr:`policy`. That changes phases which splitting would leave alone, so
+    later gates can come to disagree, and it is not always the cheaper choice:
+    compare :attr:`extra_pulses` with and without."""
+
     gates: dict[ir.Statement, tuple[FrameGroup, ...]] = field(init=False)
-    """Per ``R`` gate whose axis must move: its atoms grouped by phase. One
+    """Per ``R`` gate whose axis must move, its sites grouped by how far. One
     group means shift the axis in place; more than one means split."""
 
     drains: dict[ir.Statement, tuple[FrameGroup, ...]] = field(init=False)
@@ -162,6 +180,10 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
     """``LocalR`` / ``GlobalR`` by a whole number of turns, which the rewrite
     deletes. The frame passes through them untouched."""
 
+    reflected: set[ir.Statement] = field(init=False)
+    """Half turns kept as one pulse although their atoms carry different
+    phases. One whose axis moves is in :attr:`gates` too, as a single group."""
+
     stored: PhaseFrame | PhaseFrameUntracked = field(init=False)
     """The frame of the last stored state, mirroring
     ``AtomInterpreter.current_state`` so a ``move.Load`` resumes from the right
@@ -174,8 +196,16 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         self.conflicts = {}
         self.absorbed = set()
         self.identities = set()
+        self.reflected = set()
         self.stored = PhaseFrame()
         return super().initialize()
+
+    @property
+    def extra_pulses(self) -> int:
+        """Pulses the recorded splits and drains add to the program."""
+        return sum(len(groups) - 1 for groups in self.gates.values()) + sum(
+            len(drained) for drained in self.drains.values()
+        )
 
     def method_self(self, method: ir.Method) -> PhaseFrameLattice:
         return PhaseFrameBottom()
@@ -201,6 +231,7 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         self.barriers.pop(node, None)
         self.conflicts.pop(node, None)
         self.absorbed.discard(node)
+        self.reflected.discard(node)
         # Whatever a Load resumes from past here is downstream of this state
         # (the chain is linear), whether ``node`` stores it, measures it, or
         # hands it to a call that stores its own.
@@ -349,19 +380,23 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         before: PhaseFrame,
         groups: tuple[FrameGroup, ...],
     ) -> PhaseFrame:
-        """Absorb ``before`` into ``node``'s axis, splitting or draining on conflict.
+        """Absorb ``before`` into ``node``'s axis, resolving any conflict.
+
+        A half turn takes any mix of phases in one pulse (:meth:`half_turn`).
+        For any other gate the policy decides whether to split or drain.
 
         A ``LocalR`` or ``GlobalR`` by a whole number of turns is ``1`` or
         ``-1`` on each atom it touches, a global phase, whatever its axis: it
         is recorded for deletion instead, so a conflict on it never splits
-        pulses that do nothing. ``StarR`` is left alone: its angle is logical,
-        and the pulses the transversal rewrite makes of it need not be whole
-        turns.
+        pulses that do nothing. ``StarR`` gets neither rule: its angle is
+        logical, and the pulses the transversal rewrite makes of it need not be
+        whole or half turns.
         """
         self.drains.pop(node, None)
         self.conflicts.pop(node, None)
         self.gates.pop(node, None)
         self.identities.discard(node)
+        self.reflected.discard(node)
 
         if (
             isinstance(node, (move.LocalR, move.GlobalR))
@@ -374,6 +409,13 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
             if not groups[0].phase.is_zero:
                 self.gates[node] = groups
             return before
+
+        if (
+            self.reflect_half_turns
+            and isinstance(node, (move.LocalR, move.GlobalR))
+            and Phase.of(node.rotation_angle) == _HALF_TURN
+        ):
+            return self.half_turn(node, before, groups)
 
         conflict = FrameConflict(type(node), groups)
         resolution = self.policy.resolve(conflict)
@@ -401,6 +443,42 @@ class PhaseFrameAnalysis(Forward[PhaseFrameLattice]):
         return before.drop(
             self.atoms_at(atoms, (loc for group in drained for loc in group.locations))
         )
+
+    def half_turn(
+        self,
+        node: move.LocalR | move.GlobalR,
+        before: PhaseFrame,
+        groups: tuple[FrameGroup, ...],
+    ) -> PhaseFrame:
+        """Carry ``before`` through a half turn in one pulse.
+
+        Shifting the axis by ``beta`` turns each addressed atom's phase
+        ``alpha`` into ``2 * beta - alpha``, exactly, for any ``beta``. The
+        choice only affects how well the atoms agree afterwards, and so how
+        often a later gate splits: take the ``beta`` that leaves the fewest
+        distinct phases on the machine, then the one that changes the fewest
+        atoms, then zero, which leaves the gate as written. The candidates are
+        zero and the constant phases the atoms carry, each of which leaves the
+        atoms carrying it alone; see :meth:`Phase.reflect` for why a symbolic
+        one is not among them.
+        """
+        atoms = self.atoms_of(node.current_state, node)
+        locations = tuple(loc for group in groups for loc in group.locations)
+        addressed = self.atoms_at(atoms, locations)
+
+        def disruption(beta: Phase) -> tuple[int, int]:
+            after = before.reflect(addressed, beta)
+            return (
+                len({after[atom] for atom in atoms.qubit_to_locations}),
+                sum(after[atom] != before[atom] for atom in addressed),
+            )
+
+        carried = [group.phase for group in groups if group.phase.is_constant]
+        beta = min([Phase.zero(), *carried], key=disruption)
+        self.reflected.add(node)
+        if not beta.is_zero:
+            self.gates[node] = (FrameGroup(beta, locations),)
+        return before.reflect(addressed, beta)
 
     def measured(
         self,

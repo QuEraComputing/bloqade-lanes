@@ -51,7 +51,8 @@ class Phase:
     The constant is reduced mod 1. ``Rz`` has period one turn up to a global
     phase, so ``Rz(1)`` is the identity on every observable, and a frame of
     exactly one turn must read as no frame at all rather than force a split.
-    Symbolic parts cannot be reduced: their value is not known here.
+    Symbolic parts cannot be reduced: their value is not known here. A symbol
+    whose count comes to zero is dropped, so a phase that cancels is zero.
     """
 
     constant: Fraction = Fraction(0)
@@ -59,6 +60,9 @@ class Phase:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "constant", Fraction(self.constant) % 1)
+        object.__setattr__(
+            self, "symbols", tuple((v, count) for v, count in self.symbols if count)
+        )
 
     @classmethod
     def zero(cls) -> Phase:
@@ -85,6 +89,21 @@ class Phase:
         for value, count in other.symbols:
             counts[value] = counts.get(value, 0) + count
         return Phase(self.constant + other.constant, tuple(counts.items()))
+
+    def reflect(self, about: Phase) -> Phase:
+        """``2 * about - self``: what a half turn whose axis moves by ``about``
+        leaves of this phase.
+
+        ``about`` must be constant, so a symbol is only ever negated. Doubling
+        one would double its count at each half turn in a chain, and with it
+        the rounding error of the angle the count multiplies. A constant is
+        exact, and reduced mod 1, however often it is doubled.
+        """
+        assert about.is_constant, "reflecting about a symbolic phase doubles it"
+        return Phase(
+            2 * about.constant - self.constant,
+            tuple((value, -count) for value, count in self.symbols),
+        )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Phase):
@@ -210,6 +229,16 @@ class PhaseFrame(PhaseFrameLattice):
         for atom in atoms:
             phases[atom] = phases.get(atom, Phase.zero()) + phase
         return PhaseFrame(phases)
+
+    def reflect(self, atoms: Iterable[int], about: Phase) -> PhaseFrame:
+        """Replace the phase of every atom in ``atoms`` by :meth:`Phase.reflect`.
+
+        An atom without an entry carries zero, which reflects to
+        ``2 * about``.
+        """
+        return PhaseFrame(
+            {**self.phases, **{atom: self[atom].reflect(about) for atom in atoms}}
+        )
 
     def drop(self, atoms: Iterable[int]) -> PhaseFrame:
         """Forget the phase of every atom in ``atoms``."""

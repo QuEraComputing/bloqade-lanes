@@ -41,6 +41,35 @@ def test_symbolic_phases_compare_as_a_multiset():
     assert px + px != px
 
 
+def test_symbols_that_cancel_leave_no_phase():
+    """``Phase.reflect`` negates a symbol, so a later rotation can cancel it."""
+    x = Phase(symbols=((_symbol("x"), 1),))
+    cancelled = x + x.reflect(Phase.zero())
+    assert cancelled.is_zero
+    assert cancelled == Phase.zero()
+    assert hash(cancelled) == hash(Phase.zero())
+
+
+def test_reflect_mirrors_a_phase_about_a_constant_one():
+    eighth, quarter = Phase(Fraction(1, 8)), Phase(Fraction(1, 4))
+    assert eighth.reflect(eighth) == eighth
+    assert eighth.reflect(Phase.zero()) == Phase(Fraction(7, 8))
+    assert eighth.reflect(quarter) == Phase(Fraction(3, 8))
+    assert eighth.reflect(quarter).reflect(quarter) == eighth
+
+    x = _symbol("x")
+    assert Phase(Fraction(1, 8), ((x, 2),)).reflect(quarter) == Phase(
+        Fraction(3, 8), ((x, -2),)
+    )
+
+
+def test_frame_reflects_only_the_atoms_named():
+    eighth = Phase(Fraction(1, 8))
+    frame = PhaseFrame({0: eighth, 1: eighth}).reflect([0, 2], eighth)
+    # Atom 2 had no phase, which is a phase of zero: 2 * 1/8 - 0.
+    assert dict(frame.phases) == {0: eighth, 1: eighth, 2: Phase(Fraction(1, 4))}
+
+
 def test_frame_never_stores_a_zero_phase():
     frame = PhaseFrame({0: Phase(Fraction(1, 4))}).add([0], Phase(Fraction(3, 4)))
     assert not frame

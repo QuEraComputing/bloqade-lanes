@@ -150,8 +150,16 @@ def _template():
     move.store(s1)
 
 
-def _random_program(seed: int, steps: int = 20, symbolic: bool = False) -> ir.Method:
+def _random_program(
+    seed: int,
+    steps: int = 20,
+    symbolic: bool = False,
+    half_turn: float | None = None,
+) -> ir.Method:
     """A random straight-line move program, deterministic in ``seed``.
+
+    With ``half_turn``, half the ``R`` gates rotate by that angle and the rest
+    by less than half a turn, instead of by any angle.
 
     With ``symbolic``, about half the angles are ``py.Add`` of two literals:
     not a literal to ``constant_float``, so the pass carries them as symbols,
@@ -183,6 +191,14 @@ def _random_program(seed: int, steps: int = 20, symbolic: bool = False) -> ir.Me
         (literal := py.Constant(value)).insert_before(tail_store)
         return literal.result
 
+    def rotation() -> ir.SSAValue:
+        if half_turn is None:
+            return angle()
+        other = round(rng.uniform(0.05, 0.45), 3)
+        value = half_turn if rng.random() < 0.5 else other
+        (literal := py.Constant(value)).insert_before(tail_store)
+        return literal.result
+
     def sites() -> tuple[move.LocationAddress, ...]:
         locations = _SITES if rng.random() < 0.35 else tuple(occupied)
         return tuple(rng.sample(locations, rng.randint(1, len(locations))))
@@ -202,9 +218,9 @@ def _random_program(seed: int, steps: int = 20, symbolic: bool = False) -> ir.Me
         elif op == "global_rz":
             emit(move.GlobalRz(state, angle()))
         elif op == "local_r":
-            emit(move.LocalR(state, angle(), angle(), location_addresses=sites()))
+            emit(move.LocalR(state, angle(), rotation(), location_addresses=sites()))
         elif op == "global_r":
-            emit(move.GlobalR(state, angle(), angle()))
+            emit(move.GlobalR(state, angle(), rotation()))
         elif op == "cz":
             emit(move.CZ(state, zone_address=Z))
         elif op == "move":
@@ -287,6 +303,27 @@ def test_random_program_under_a_mixed_policy_is_exact(seed):
         phases = [group.phase for group in conflict.groups]
         assert len(phases) >= 2 and len(set(phases)) == len(phases)
         assert all(group.locations for group in conflict.groups)
+
+
+def _pulses(mt: ir.Method) -> int:
+    return len(_stmts(mt, (move.LocalR, move.GlobalR, move.LocalRz, move.GlobalRz)))
+
+
+@pytest.mark.parametrize("config", _CONFIGS)
+@pytest.mark.parametrize("seed", range(24, 36))
+def test_random_program_of_half_turns_is_exact_and_never_costs_a_pulse(seed, config):
+    """Half turns reflect the frame rather than split or drain. The same
+    program with every half turn a little short of one has no such rule, so
+    its pulse count is what splitting or draining costs."""
+    symbolic = seed % 2 == 1
+    original = _random_program(seed, symbolic=symbolic, half_turn=0.5)
+    rewritten = _rewrite(original, **_CONFIGS[config])
+    _assert_exact(original, rewritten)
+
+    resolved = _rewrite(
+        _random_program(seed, symbolic=symbolic, half_turn=0.4999), **_CONFIGS[config]
+    )
+    assert _pulses(rewritten) <= _pulses(resolved)
 
 
 @pytest.mark.parametrize(
@@ -1161,6 +1198,198 @@ def _r_by_an_unknown_angle(theta: float):
 def test_an_r_by_an_unknown_angle_is_kept():
     rewritten = _rewrite(_r_by_an_unknown_angle)
     assert len(_stmts(rewritten, move.LocalR)) == 1
+
+
+# --- half-turn R gates -------------------------------------------------------
+
+
+def _half_turn_over_two_phases(turns: float, gate: str) -> ir.Method:
+    """A half turn on ``A`` (1/8 pending) and ``B`` (nothing), then a gate on
+    each that shows the phase it carries afterwards."""
+    if gate == "local":
+
+        @kernel
+        def main():
+            s0 = move.load()
+            s1 = move.fill(s0, location_addresses=(A, B))
+            s2 = move.local_r(s1, 0.0, 0.25, location_addresses=(A, B))
+            s3 = move.local_rz(s2, 0.125, location_addresses=(A,))
+            s4 = move.local_r(s3, 0.3, turns, location_addresses=(A, B))
+            s5 = move.local_r(s4, 0.0, 0.2, location_addresses=(A,))
+            s6 = move.local_r(s5, 0.0, 0.2, location_addresses=(B,))
+            move.store(s6)
+
+    else:
+
+        @kernel
+        def main():
+            s0 = move.load()
+            s1 = move.fill(s0, location_addresses=(A, B))
+            s2 = move.local_r(s1, 0.0, 0.25, location_addresses=(A, B))
+            s3 = move.local_rz(s2, 0.125, location_addresses=(A,))
+            s4 = move.global_r(s3, 0.3, turns)
+            s5 = move.local_r(s4, 0.0, 0.2, location_addresses=(A,))
+            s6 = move.local_r(s5, 0.0, 0.2, location_addresses=(B,))
+            move.store(s6)
+
+    return main
+
+
+@pytest.mark.parametrize("config", ["split", "drain"])
+@pytest.mark.parametrize("gate", ["local", "global"])
+@pytest.mark.parametrize("turns", [0.5, -0.5, 1.5])
+def test_a_half_turn_over_two_phases_stays_one_pulse(turns, gate, config):
+    """``R(phi, 1/2)`` turns a pending ``alpha`` into ``-alpha``, so it runs as
+    written whatever phases its atoms carry, under either policy."""
+    original = _half_turn_over_two_phases(turns, gate)
+    rewritten = _rewrite(original, **_CONFIGS[config])
+
+    _, half_turn, on_a, on_b = _stmts(rewritten, (move.LocalR, move.GlobalR))
+    assert type(half_turn) is (move.LocalR if gate == "local" else move.GlobalR)
+    assert _const(half_turn.axis_angle) == 0.3
+    assert _const(half_turn.rotation_angle) == turns
+    assert _const(on_a.axis_angle) == 0.125  # 0 - (-1/8)
+    assert _const(on_b.axis_angle) == 0.0
+    # Only the residual is written back, after the last gate.
+    (residual,) = _stmts(rewritten, move.LocalRz)
+    assert residual.location_addresses == (A,)
+    assert _const(residual.rotation_angle) == 0.875
+    _assert_exact(original, rewritten)
+
+
+@pytest.mark.parametrize("turns", [0.25, 0.499, 0.75])
+def test_an_r_that_is_not_a_half_turn_still_splits(turns):
+    original = _half_turn_over_two_phases(turns, "local")
+    rewritten = _rewrite(original)
+    assert len(_stmts(rewritten, move.LocalR)) == 5
+    _assert_exact(original, rewritten)
+
+
+def test_a_half_turn_star_r_still_splits():
+    """A ``StarR`` angle is logical, so the pulses the transversal rewrite makes
+    of it need not be half turns."""
+
+    @kernel
+    def main():
+        s0 = move.load()
+        s1 = move.fill(s0, location_addresses=(A, B))
+        s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
+        s3 = move.star_r(
+            s2, 0.1, 0.5, location_addresses=(A, B), qubit_indices=(0, 1, 5)
+        )
+        move.store(s3)
+
+    assert len(_stmts(_rewrite(main), move.StarR)) == 2
+
+
+C = move.LocationAddress(4, 0)
+D = move.LocationAddress(6, 0)
+
+
+@kernel
+def _half_turn_over_a_shared_phase():
+    s0 = move.load()
+    s1 = move.fill(s0, location_addresses=(A, B, C, D))
+    s2 = move.global_r(s1, 0.0, 0.25)
+    s3 = move.local_rz(s2, 0.125, location_addresses=(A, B, C))
+    s4 = move.local_r(s3, 0.0, 0.5, location_addresses=(A, B, D))
+    s5 = move.global_r(s4, 0.0, 0.25)
+    move.store(s5)
+
+
+def test_a_half_turn_keeps_the_phase_most_atoms_agree_on():
+    """Leaving the axis alone would leave A and B at -1/8, C at 1/8 and D at 0:
+    three phases for the next gate to split over. Shifting it by 1/8 keeps C in
+    step with A and B, for two."""
+    rewritten = _rewrite(_half_turn_over_a_shared_phase)
+
+    (half_turn,) = [
+        stmt
+        for stmt in _stmts(rewritten, move.LocalR)
+        if _const(stmt.rotation_angle) == 0.5
+    ]
+    assert _const(half_turn.axis_angle) == 0.875
+    after = [
+        (stmt.location_addresses, _const(stmt.axis_angle))
+        for stmt in _stmts(rewritten, move.LocalR)
+        if _const(stmt.rotation_angle) == 0.25
+    ]
+    assert after == [((A, B, C), 0.875), ((D,), 0.75)]
+    _assert_exact(_half_turn_over_a_shared_phase, rewritten)
+
+
+@kernel
+def _half_turn_that_breaks_up_later_gates():
+    s = move.fill(move.load(), location_addresses=(A, B, C, D))
+    s = move.global_r(s, 0.0, 0.25)
+    s = move.local_rz(s, 0.125, location_addresses=(B, C))
+    s = move.local_r(s, 0.0, 0.5, location_addresses=(A, B))
+    s = move.local_r(s, 0.1, 0.2, location_addresses=(A, D))
+    s = move.local_r(s, 0.1, 0.2, location_addresses=(B, C))
+    s = move.local_r(s, 0.2, 0.2, location_addresses=(A, D))
+    s = move.local_r(s, 0.2, 0.2, location_addresses=(B, C))
+    move.store(s)
+
+
+def test_a_half_turn_splits_when_one_pulse_would_cost_more_later():
+    """A and D agree, and so do B and C, until the half turn on A and B. One
+    pulse there changes A's phase or B's, and both later gates on that pair
+    would split. Splitting the half turn costs one extra pulse, not two."""
+    rewritten = _rewrite(_half_turn_that_breaks_up_later_gates)
+
+    rotations = _stmts(rewritten, (move.LocalR, move.GlobalR))
+    assert len(rotations) == 7
+    assert [
+        stmt.location_addresses
+        for stmt in rotations
+        if _const(stmt.rotation_angle) == 0.5
+    ] == [(A,), (B,)]
+    _assert_exact(_half_turn_that_breaks_up_later_gates, rewritten)
+
+
+@kernel
+def _half_turns_over_symbolic_phases(theta: float, phi: float):
+    s = move.fill(move.load(), location_addresses=(A, B))
+    s = move.global_r(s, 0.0, 0.25)
+    s = move.local_rz(s, theta, location_addresses=(A,))
+    s = move.local_rz(s, phi, location_addresses=(B,))
+    s = move.global_r(s, 0.0, 0.5)
+    s = move.local_r(s, 0.0, 0.2, location_addresses=(A,))
+    move.store(s)
+
+
+def test_a_half_turn_only_negates_a_symbolic_phase():
+    """Shifting the axis by ``theta`` would leave ``2 * theta - phi`` on B, and a
+    chain of half turns would double the multiplier each time, along with the
+    rounding error of the angle it multiplies. So the axis only ever moves by a
+    constant."""
+    rewritten = _rewrite(_half_turns_over_symbolic_phases)
+
+    _, half_turn = _stmts(rewritten, move.GlobalR)
+    assert _const(half_turn.axis_angle) == 0.0
+    multipliers = [_const(stmt.lhs) for stmt in _stmts(rewritten, py.Mult)]
+    assert multipliers and set(multipliers) == {-1.0}
+
+
+@kernel
+def _symbolic_phase_undone_by_a_half_turn(theta: float):
+    s = move.fill(move.load(), location_addresses=(A, B))
+    s = move.global_r(s, 0.0, 0.25)
+    s = move.local_rz(s, theta, location_addresses=(A,))
+    s = move.global_r(s, 0.0, 0.5)
+    s = move.local_rz(s, theta, location_addresses=(A,))
+    s = move.global_r(s, 0.0, 0.25)
+    move.store(s)
+
+
+def test_a_symbolic_phase_that_cancels_leaves_no_frame():
+    """The half turn leaves ``-theta`` on A and the second Rz brings it to zero,
+    so the last gate has nothing to split over and nothing is left to write
+    back."""
+    rewritten = _rewrite(_symbolic_phase_undone_by_a_half_turn)
+
+    assert len(_stmts(rewritten, move.GlobalR)) == 3
+    assert not _stmts(rewritten, (move.LocalR, move.LocalRz))
 
 
 # --- R gates that reach an empty site ----------------------------------------

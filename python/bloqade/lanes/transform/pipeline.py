@@ -61,7 +61,8 @@ class PhysicalPipeline:
 
     ``EliminateLocalRz`` commutes every Z rotation into the axis of a later
     ``R`` and drops what is left at measurement. ``frame_conflict_policy``
-    decides what happens to an ``R`` whose atoms carry different phases. The
+    decides what happens to an ``R`` whose atoms carry different phases, except
+    that a half turn stays one pulse unless that costs more pulses later. The
     default, ``SplitConflicts``, splits it, and the emitted program then has no
     ``LocalRz`` or ``GlobalRz``. ``DrainConflicts`` instead re-emits the
     conflicting phases as ``LocalRz`` before the gate.
@@ -181,7 +182,8 @@ class LogicalPipeline:
     ``R``. With ``transversal_rewrite`` it runs on the physical program, so it
     also absorbs the STAR gadget's ``LocalRz`` on part of a block.
     ``frame_conflict_policy`` decides what happens to an ``R`` whose atoms then
-    carry different phases. The default, ``SplitConflicts``, splits it, and the
+    carry different phases, except that a half turn stays one pulse unless that
+    costs more pulses later. The default, ``SplitConflicts``, splits it, and the
     emitted program then has no ``LocalRz`` or ``GlobalRz``.
     ``DrainConflicts`` instead re-emits the conflicting phases as ``LocalRz``
     before the gate.
