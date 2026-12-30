@@ -231,7 +231,7 @@ def test_phase_follows_the_moved_atom_and_splits_a_disagreeing_local_r():
         s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
         s3 = move.move(s2, lanes=(WordLaneAddress(0, 0, 0),))
         # The atom that took the Rz now sits at A_MOVED; B never took one.
-        s4 = move.local_r(s3, 0.0, 0.5, location_addresses=(A_MOVED, B))
+        s4 = move.local_r(s3, 0.0, 0.25, location_addresses=(A_MOVED, B))
         future = move.end_measure(s4, zone_addresses=(Z,))
         return move.get_future_result(future, zone_address=Z, location_address=B)
 
@@ -271,8 +271,8 @@ def _non_uniform_global_r():
         s0 = move.load()
         s1 = move.fill(s0, location_addresses=(A, B))
         s2 = move.local_rz(s1, 0.25, location_addresses=(A,))
-        s3 = move.global_r(s2, 0.0, 0.5)
-        s4 = move.local_r(s3, 0.0, 0.5, location_addresses=(A,))
+        s3 = move.global_r(s2, 0.0, 0.25)
+        s4 = move.local_r(s3, 0.0, 0.25, location_addresses=(A,))
         future = move.end_measure(s4, zone_addresses=(Z,))
         return move.get_future_result(future, zone_address=Z, location_address=A)
 
@@ -581,6 +581,30 @@ def test_physical_pipeline_emits_no_rz():
     assert _no_rz(PhysicalPipeline().emit(main, no_raise=False))
 
 
+def test_physical_pipeline_keeps_a_broadcast_x_as_one_pulse():
+    """The X is a half turn, so it stays one global pulse although q[0] carries
+    a phase the other two do not."""
+
+    @squin.kernel
+    def main():
+        q = squin.qalloc(3)
+        squin.rz(0.6, q[0])
+        squin.h(q[0])
+        squin.broadcast.x(q)
+        squin.h(q[0])
+        return squin.broadcast.measure(q)
+
+    mt = PhysicalPipeline().emit(main, no_raise=False)
+
+    half_turns = [
+        stmt
+        for stmt in _stmts(mt, (move.LocalR, move.GlobalR))
+        if _const(stmt.rotation_angle) % 1 == 0.5
+    ]
+    assert [type(stmt) for stmt in half_turns] == [move.GlobalR]
+    assert _no_rz(mt)
+
+
 def test_physical_pipeline_emits_no_whole_turn_pulse():
     """``u3(0, 0, pi/2)`` decomposes to an Rz and a zero-angle ``R``. The
     pass deletes the ``R`` rather than split it over the two phases q[0] and
@@ -712,6 +736,33 @@ def test_logical_pipeline_absorbs_the_star_rz_into_a_split_transversal_gate(
         assert len(stmt.location_addresses) == 3
         invoke = stmt.axis_angle.owner.rhs.owner
         assert isinstance(invoke, func.Invoke) and invoke.callee is steane_star_theta
+
+
+def test_logical_pipeline_keeps_a_transversal_x_after_star_as_one_pulse():
+    """The STAR phase sits on 3 of the block's 7 atoms. A transversal X over
+    all 7 only flips its sign, so of the gates here only the second H splits, 4 + 3."""
+
+    @steane_kernel
+    def main():
+        reg = squin.qalloc(2)  # a second block, so that the gates stay local
+        squin.h(reg[0])
+        extensions.star_rz(0.1, ilist.IList([reg[0]]))
+        squin.x(reg[0])
+        squin.h(reg[0])
+        steane713.terminal_measure(reg)
+
+    physical = LogicalPipeline(
+        transversal_rewrite=True,
+        simulation=True,
+        placement_strategy=LogicalPlacementStrategyNoHome(),
+    ).emit(main, no_raise=False)
+
+    assert _no_rz(physical)
+    assert not _stmts(physical, move.GlobalR)
+    assert [
+        (abs(_const(stmt.rotation_angle)), len(stmt.location_addresses))
+        for stmt in _stmts(physical, move.LocalR)
+    ] == [(0.25, 7), (0.5, 7), (0.25, 4), (0.25, 3)]
 
 
 def _logical_fragment_to_move(apply: bool) -> ir.Method:

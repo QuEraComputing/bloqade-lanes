@@ -10,6 +10,10 @@ exact ways to get there:
 * **drain** the conflicting phases as ``LocalRz`` just before the gate, which
   then runs unshifted. The pulse count is unchanged, but ``LocalRz`` survives.
 
+A half turn needs neither: it takes any mix of phases in one pulse (see
+``analysis``), so the policy settles one only where that would cost more pulses
+later on.
+
 Which is cheaper is a property of the target, not of the commutation, so the
 choice is a policy object the analysis consults. The policy sees plain data
 only -- the gate's class and its atom groups -- and its answer feeds the
@@ -70,8 +74,8 @@ class FrameConflict:
 class FrameConflictPolicy(abc.ABC):
     """Decides how to resolve each :class:`FrameConflict`.
 
-    Must be deterministic: the analysis may consult it more than once for the
-    same gate while it converges.
+    Must be deterministic: it may be consulted more than once for the same
+    gate, while the analysis converges or while the rewrite compares two plans.
     """
 
     @abc.abstractmethod

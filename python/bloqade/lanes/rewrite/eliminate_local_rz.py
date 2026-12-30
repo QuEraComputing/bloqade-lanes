@@ -27,6 +27,12 @@ what to do wherever an ``R`` gate's atoms disagree: split the gate into one
 then applies what the analysis recorded, without reading the analysis back off
 operands it has already rewired.
 
+A ``LocalR`` or ``GlobalR`` by a literal half turn can take any mix of phases
+in one pulse, so it need not be split or drained. It changes the phases it
+takes, though, which can leave later gates to split instead. The program is
+therefore planned with and without that rule, and the plan that adds fewer
+pulses is applied.
+
 The leftover frame is dropped on every atom a Z-basis measurement reads, and
 on every atom still pending when the state chain terminates (an unmeasured
 atom at the end of the shot is never observed, so a local phase on it cannot
@@ -38,7 +44,7 @@ fragment whose state carries on elsewhere -- has its residual written back as
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import ClassVar
@@ -47,7 +53,7 @@ from kirin import ir, passes, rewrite, types
 from kirin.dialects import py
 from kirin.rewrite.abc import RewriteResult
 
-from bloqade.lanes.analysis.atom import AtomInterpreter
+from bloqade.lanes.analysis.atom import AtomInterpreter, MoveExecution
 from bloqade.lanes.analysis.phase_frame import (
     FrameConflictPolicy,
     FrameGroup,
@@ -76,6 +82,11 @@ class _Plan:
     residual: tuple[FrameGroup, ...]
     """``LocalRz`` that write back the frame left on the final state, when the
     state chain does not terminate in a measurement. Empty otherwise."""
+
+    @property
+    def extra_pulses(self) -> int:
+        """Pulses the plan adds, the residual's write-back included."""
+        return self.analysis.extra_pulses + len(self.residual)
 
 
 @dataclass
@@ -111,7 +122,8 @@ class EliminateLocalRz(passes.Pass):
     """Resolves lanes and zones for the atom analysis."""
 
     policy: FrameConflictPolicy = field(default_factory=SplitConflicts, kw_only=True)
-    """Splits or drains an ``R`` whose atoms carry different phases."""
+    """Splits or drains an ``R`` whose atoms carry different phases, half turns
+    aside unless that takes fewer pulses."""
 
     flush_residual: bool = field(default=False, kw_only=True)
     """Write the leftover frame back out as ``LocalRz`` instead of dropping it.
@@ -167,11 +179,31 @@ class EliminateLocalRz(passes.Pass):
         self._check_fills_first(block)
 
         atom_frame, _ = AtomInterpreter(mt.dialects, arch_spec=self.arch_spec).run(mt)
+        plan = self._analyse(mt, block, atom_frame.entries, reflect_half_turns=True)
+        if plan.analysis.reflected:
+            # Which is cheaper depends on every gate after the half turn, so
+            # compare whole programs. A tie keeps the half turns whole, and
+            # with them any GlobalR global.
+            resolved = self._analyse(
+                mt, block, atom_frame.entries, reflect_half_turns=False
+            )
+            plan = min(plan, resolved, key=lambda plan: plan.extra_pulses)
+        return plan
+
+    def _analyse(
+        self,
+        mt: ir.Method,
+        block: ir.Block,
+        atom_entries: Mapping[ir.SSAValue, MoveExecution],
+        *,
+        reflect_half_turns: bool,
+    ) -> _Plan:
         analysis = PhaseFrameAnalysis(
             mt.dialects,
-            atom_entries=atom_frame.entries,
+            atom_entries=atom_entries,
             policy=self.policy,
             flush_residual=self.flush_residual,
+            reflect_half_turns=reflect_half_turns,
         )
         phase_frame, _ = analysis.run(mt)
 
