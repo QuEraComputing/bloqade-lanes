@@ -1208,6 +1208,19 @@ fn an_untargeted_atom_is_part_of_the_goal() {
     );
 }
 
+/// An atom with no target that starts on another atom's target would have to
+/// rest somewhere else, which the planner does not look for. It used to send
+/// both to the one site and never return, whatever its budget.
+#[test]
+fn an_untargeted_atom_on_a_target_is_a_give_up() {
+    let index = fixture(LOGICAL).index;
+    let initial = [(0, loc(16, 0)), (1, loc(4, 0))];
+    let result = solve_push_rotate(&index, &initial, &[(0, loc(4, 0))], &[], 10_000)
+        .expect("well-formed request");
+    assert_eq!(result.status, SolveStatus::BudgetExceeded);
+    assert!(!result.proven());
+}
+
 /// Whether single moves along free lanes can take the atoms from `initial` to
 /// `target`, by trying every reachable placement. A shot moves each atom along
 /// one lane, so it reaches nothing that a sequence of single moves does not.

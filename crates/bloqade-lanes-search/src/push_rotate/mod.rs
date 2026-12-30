@@ -159,6 +159,20 @@ pub fn plan_with(
         goal[a as usize] = v;
     }
 
+    // An atom with no target is sent back to its start, which may be another
+    // atom's target. No placement has both there, and the two would displace
+    // each other forever, without the move budget ever ending it. A different
+    // resting place may work, so this is a give-up, not a proof.
+    let mut goal_taken = vec![false; graph.len()];
+    for (a, &v) in goal.iter().enumerate() {
+        if std::mem::replace(&mut goal_taken[v], true) {
+            return Err(PlanError::Stuck {
+                qubit: qubit_of_agent[a],
+                reason: "an atom with no target starts on another atom's target",
+            });
+        }
+    }
+
     // ── Algorithm 7 ────────────────────────────────────────────────
     let occupancy = |placement: &[VertexId]| -> Vec<Option<u32>> {
         let mut occ = vec![None; graph.len()];
