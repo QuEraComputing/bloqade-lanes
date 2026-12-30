@@ -352,7 +352,8 @@ These packed addresses are used in 16-byte bytecode instructions (opcode + 3 dat
 
 ## Examples
 
-Minimal spec with one word, one zone, and one site bus (this is [`examples/arch/simple.json`](../../examples/arch/simple.json)):
+[`simple.json`](https://github.com/QuEraComputing/bloqade-lanes/blob/main/examples/arch/simple.json)
+defines one word, one zone, and one site bus.
 
 ```json
 {
@@ -383,4 +384,22 @@ Minimal spec with one word, one zone, and one site bus (this is [`examples/arch/
 }
 ```
 
-A fuller example with multiple words, CZ pairs, and word buses is available at [`examples/arch/full.json`](../../examples/arch/full.json).
+[`full.json`](https://github.com/QuEraComputing/bloqade-lanes/blob/main/examples/arch/full.json)
+adds multiple words, CZ pairs, and word buses. It also enables atom reloading
+and feed-forward, which the full pipeline example needs.
+
+With the [bytecode CLI](../bytecode/cli.md#installation) on your path, run
+these commands from the repository root.
+
+```bash
+bloqade-bytecode validate examples/programs/valid/stack_full_pipeline.sst --arch examples/arch/full.json
+bloqade-bytecode run examples/programs/valid/stack_full_pipeline.sst --arch examples/arch/full.json
+```
+
+The program passes validation and finishes with four atoms placed. The local
+machine tracks atom movement. It reports quantum gates and measurements as
+`NotSimulated` when you add `--effects` to `run`.
+
+To see why validation matters, change `full.json` to `simple.json` in the
+first command. The validator flags the missing `atom_reloading` and
+`feed_forward` capabilities. Running the program alone skips those checks.

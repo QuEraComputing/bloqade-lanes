@@ -47,8 +47,10 @@ tables to shared lanes/Kirin dialect objects and is process-wide.
 The lanes wheel excludes `bloqade.gemini` and generated caches. Gemini tests
 belong with the frontend in the bloqade repository; lanes retains compiler-only
 tests, including compilation without importing Gemini. Lanes CI no longer runs
-Gemini demos or the MSD numerical regression. Only the architecture demos run
-by lanes CI are retained.
+Gemini demos or the MSD numerical regression. The last two architecture
+tutorials moved out of Lanes in [#1161](https://github.com/QuEraComputing/bloqade-lanes/pull/1161),
+which also removed the `just demo` recipe and its CI job. For a local compiler
+example, see the [ArchSpec walkthrough](../src/arch/archspec.md#examples).
 
 Publish a compatible lanes release before the bloqade frontend release, then
 update bloqade's dependency and lockfile. Do not combine the new bloqade frontend
