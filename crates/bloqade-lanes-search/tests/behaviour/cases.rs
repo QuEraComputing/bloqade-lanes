@@ -1295,26 +1295,23 @@ fn location_cases() -> Vec<Case> {
         );
     }
     // The same stage with the spectator on a location that does not exist. No
-    // placement can start there. The other placements check that before they
-    // search, so it is a proof; the single-heuristic placement finds no valid
-    // candidate, which is not.
-    for (name, placement, strategy, proven) in [
-        ("single_heuristic", single(), Strategy::AStar, false),
-        ("loose_goal", Placement::LooseGoal, Strategy::Ids, true),
+    // placement can start there, which is a proof.
+    for (name, placement, strategy) in [
+        ("single_heuristic", single(), Strategy::AStar),
+        ("loose_goal", Placement::LooseGoal, Strategy::Ids),
         (
             "receding_horizon",
             Placement::RecedingHorizon,
             Strategy::Ids,
-            true,
         ),
-        ("nohome", Placement::NoHome, Strategy::AStar, true),
+        ("nohome", Placement::NoHome, Strategy::AStar),
     ] {
         cases.push(
             case(
                 format!("edge/nonexistent_site/spectator/{name}"),
                 stage_beside(placement, strategy, nonexistent),
             )
-            .expect(unsolvable(proven)),
+            .expect(unsolvable(true)),
         );
     }
     // The first candidate sends the pair to the isolated sites, where no lane
