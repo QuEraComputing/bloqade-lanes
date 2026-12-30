@@ -1271,6 +1271,24 @@ fn location_cases() -> Vec<Case> {
         )
         .expect(unsolvable(true)),
     );
+    // No strategy can place an atom on a nonexistent site. The endpoint
+    // check proves this before either search or the fallback planner runs.
+    for (name, strategy, fallback_push_rotate) in [
+        ("astar", Strategy::AStar, false),
+        ("push_rotate", Strategy::PushRotate, false),
+        ("astar_fallback", Strategy::AStar, true),
+    ] {
+        cases.push(
+            case(
+                format!("edge/nonexistent_site/target/{name}"),
+                routed(strategy, &[(0, loc(0, 0))], &[(0, nonexistent)]).knobs(Knobs {
+                    fallback_push_rotate,
+                    ..Knobs::default()
+                }),
+            )
+            .expect(unsolvable(true)),
+        );
+    }
     // CZ stages with a spectator on an isolated site: it is in no one's way.
     // The control reaches the target's partner in two hops.
     for (name, placement, strategy) in [

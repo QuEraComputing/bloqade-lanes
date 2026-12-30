@@ -1754,6 +1754,21 @@ status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0
 final: 0@0.0
 plan: cbf29ce484222325
 
+== edge/nonexistent_site/target/astar
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
+final: 0@0.0
+plan: cbf29ce484222325
+
+== edge/nonexistent_site/target/push_rotate
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
+final: 0@0.0
+plan: cbf29ce484222325
+
+== edge/nonexistent_site/target/astar_fallback
+status: unsolvable | layers: 0 | lanes: 0 | cost: 0 | expanded: 0 | generated: 0 | deadlocks: 0 | proven: true | termination: exhausted_proof
+final: 0@0.0
+plan: cbf29ce484222325
+
 == edge/isolated_site/spectator/single_heuristic
 status: solved | layers: 2 | lanes: 2 | cost: 2 | expanded: 2 | generated: 3 | deadlocks: 0 | proven: false | termination: stopped
 final: 0@1.1 1@0.1 2@0.2
