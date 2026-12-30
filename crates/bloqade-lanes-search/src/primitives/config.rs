@@ -62,21 +62,25 @@ impl std::error::Error for ConfigError {}
 /// Runs at the solve entry points, ahead of every feasibility, search, or
 /// planning pass — such an assignment is an invalid request, not an
 /// instance to produce a verdict about.
+///
+/// Locations are compared as given, not as packed, so an out-of-range address
+/// is not mistaken for the real one it would alias. Whether each location
+/// exists is for the caller to check.
 pub fn validate_target_assignment(targets: &[(u32, LocationAddr)]) -> Result<(), ConfigError> {
-    let mut by_location: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
+    let mut by_location: std::collections::HashMap<LocationAddr, u32> =
+        std::collections::HashMap::new();
     let mut seen_qubits: std::collections::HashSet<u32> = std::collections::HashSet::new();
     for &(qubit, loc) in targets {
         if !seen_qubits.insert(qubit) {
             return Err(ConfigError::DuplicateTargetQubit { qubit_id: qubit });
         }
-        let enc = loc.encode();
-        if let Some(&other) = by_location.get(&enc) {
+        if let Some(&other) = by_location.get(&loc) {
             return Err(ConfigError::DuplicateTargetLocation {
-                location: enc,
+                location: loc.encode(),
                 qubits: (other.min(qubit), other.max(qubit)),
             });
         }
-        by_location.insert(enc, qubit);
+        by_location.insert(loc, qubit);
     }
     Ok(())
 }
@@ -87,16 +91,24 @@ pub fn validate_target_assignment(targets: &[(u32, LocationAddr)]) -> Result<(),
 /// the other direction of injectivity, symmetric with
 /// [`validate_target_assignment`], and runs at the same solve entry points.
 pub fn validate_initial_placement(config: &Config) -> Result<(), ConfigError> {
-    let mut by_location: std::collections::HashMap<u64, u32> = std::collections::HashMap::new();
-    for (qubit, loc) in config.iter() {
-        let enc = loc.encode();
-        if let Some(&other) = by_location.get(&enc) {
+    validate_initial_locations(config.iter())
+}
+
+/// [`validate_initial_placement`] on the addresses the caller passed, before a
+/// [`Config`] packs them and an out-of-range one can alias a real location.
+pub(crate) fn validate_initial_locations(
+    placement: impl IntoIterator<Item = (u32, LocationAddr)>,
+) -> Result<(), ConfigError> {
+    let mut by_location: std::collections::HashMap<LocationAddr, u32> =
+        std::collections::HashMap::new();
+    for (qubit, loc) in placement {
+        if let Some(&other) = by_location.get(&loc) {
             return Err(ConfigError::DuplicateOccupancy {
-                location: enc,
+                location: loc.encode(),
                 qubits: (other.min(qubit), other.max(qubit)),
             });
         }
-        by_location.insert(enc, qubit);
+        by_location.insert(loc, qubit);
     }
     Ok(())
 }
@@ -373,6 +385,16 @@ mod tests {
             err,
             ConfigError::DuplicateTargetLocation { qubits: (0, 1), .. }
         ));
+    }
+
+    /// Sites 0 and 65536 pack to the same bits but are different addresses.
+    /// The second does not exist, which is for the caller to report.
+    #[test]
+    fn target_assignment_compares_addresses_before_packing() {
+        assert_eq!(
+            validate_target_assignment(&[(0, loc(0, 0)), (1, loc(0, 65536))]),
+            Ok(())
+        );
     }
 
     #[test]

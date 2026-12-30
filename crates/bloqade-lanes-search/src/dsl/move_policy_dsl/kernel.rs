@@ -48,9 +48,10 @@ use crate::dsl::move_policy_dsl::graph_handle::{
     BuiltinOutcome, InsertOutcome, NodeStateMap, PolicyGraph, PolicyGraphInner,
 };
 use crate::dsl::move_policy_dsl::lib_move::{Ctx, LibMove};
-use crate::primitives::config::Config;
+use crate::primitives::config::{Config, ConfigError};
 use crate::primitives::distance::DistanceTable;
 use crate::primitives::graph::{MoveSet, NodeId, SearchGraph};
+use crate::primitives::inputs::{Inputs, check_inputs};
 use crate::primitives::lane_index::LaneIndex;
 
 // ── public types ─────────────────────────────────────────────────────────
@@ -116,7 +117,9 @@ pub struct PolicyResult {
 pub enum PolicyStatus {
     /// Policy halted with `actions.halt("solved", ...)`.
     Solved,
-    /// Policy halted with `actions.halt("unsolvable", ...)`.
+    /// Policy halted with `actions.halt("unsolvable", ...)`, or the request
+    /// names a location the architecture does not have (the policy is then not
+    /// run).
     Unsolvable,
     /// `max_expansions` reached before halt.
     BudgetExhausted,
@@ -172,6 +175,10 @@ impl PolicyStatus {
 /// Loads the policy at `opts.policy_path`, calls `init(root, ctx)` once,
 /// then loops `step(graph, gs, ctx, lib)` applying returned actions until
 /// the policy halts or a budget is exhausted.
+///
+/// If `initial` or `target` names a location the architecture does not have,
+/// the result is [`PolicyStatus::Unsolvable`]. The policy is loaded, so a broken
+/// one is still reported, but neither `init` nor `step` is called.
 pub fn solve_with_policy(
     initial: impl IntoIterator<Item = (u32, LocationAddr)>,
     target: impl IntoIterator<Item = (u32, LocationAddr)>,
@@ -180,12 +187,16 @@ pub fn solve_with_policy(
     opts: PolicyOptions,
     observer: &mut dyn crate::dsl::move_policy_dsl::observer::MoveKernelObserver,
 ) -> Result<PolicyResult, DslError> {
-    // 1. Build initial / target / blocked sets.
-    let initial_cfg =
-        Config::new(initial).map_err(|e| DslError::BadPolicy(format!("initial config: {e}")))?;
-    let target_cfg =
-        Config::new(target).map_err(|e| DslError::BadPolicy(format!("target config: {e}")))?;
-    let blocked_set: HashSet<u64> = blocked.into_iter().map(|l| l.encode()).collect();
+    // 1. Check the request, and build initial / target / blocked sets.
+    let malformed = |e: ConfigError| DslError::BadPolicy(format!("solve request: {e}"));
+    let Inputs {
+        root: initial_cfg,
+        target,
+        blocked,
+        locations_exist,
+    } = check_inputs(&index, initial, target, blocked).map_err(malformed)?;
+    let target_cfg = Config::new(target).map_err(malformed)?;
+    let blocked_set: HashSet<u64> = blocked.iter().map(|l| l.encode()).collect();
     let target_pairs: Vec<(u32, u64)> = target_cfg.iter().map(|(q, l)| (q, l.encode())).collect();
 
     // 2. Distance table for lib.hop_distance / lib.time_distance.
@@ -226,6 +237,21 @@ pub fn solve_with_policy(
             blocked_count: blocked_set.len(),
         };
         observer.on_init(&snap);
+    }
+
+    if !locations_exist {
+        let status = PolicyStatus::Unsolvable;
+        observer.on_halt(&status);
+        return Ok(make_terminal_result(
+            status,
+            &opts,
+            &[],
+            &policy_graph.inner_arc(),
+            &initial_cfg,
+            &target_cfg,
+            None,
+            0,
+        ));
     }
 
     // 5. Build LibMove + Ctx.
@@ -969,7 +995,7 @@ mod tests {
     use bloqade_lanes_bytecode_core::arch::types::ArchSpec;
 
     use super::*;
-    use crate::test_utils::example_arch_json;
+    use crate::test_utils::{example_arch_json, loc};
 
     /// Regression test: encoded lane values above `i32::MAX` must round-trip
     /// through the Starlark→JSON marshalling path without being truncated to 0.
@@ -1092,5 +1118,108 @@ def step(graph, gs, ctx, lib):
         assert_eq!(result.status, PolicyStatus::Solved);
         assert!(result.move_layers.is_empty());
         assert_eq!(result.nodes_expanded, 0);
+    }
+
+    /// Whatever the policy says, a solve whose `initial` or `target` names a
+    /// location the architecture does not have is unsolvable. Site 65536 would
+    /// alias the real site 0 once packed, so the check has to see the caller's
+    /// address. The policy here would claim a solution.
+    #[test]
+    fn a_nonexistent_location_is_unsolvable_and_the_policy_does_not_run() {
+        let spec: ArchSpec = serde_json::from_str(example_arch_json()).unwrap();
+        let index = Arc::new(LaneIndex::new(spec));
+
+        let mut tmp = tempfile::NamedTempFile::new().expect("temp file");
+        writeln!(
+            tmp,
+            r#"
+def init(root, ctx):
+    return None
+
+def step(graph, gs, ctx, lib):
+    return halt("solved", "claimed")
+"#
+        )
+        .expect("write");
+        tmp.flush().expect("flush");
+        let path = tmp.path().to_str().expect("path").to_owned();
+
+        #[derive(Default)]
+        struct Calls {
+            inits: usize,
+            blocked: usize,
+            steps: usize,
+            halts: Vec<PolicyStatus>,
+        }
+        impl crate::dsl::move_policy_dsl::observer::MoveKernelObserver for Calls {
+            fn on_init(
+                &mut self,
+                snapshot: &crate::dsl::move_policy_dsl::observer::PolicyGraphSnapshot,
+            ) {
+                self.inits += 1;
+                self.blocked = snapshot.blocked_count;
+            }
+            fn on_step(
+                &mut self,
+                _: u64,
+                _: u32,
+                _: &MoveAction,
+                _: &crate::dsl::move_policy_dsl::observer::GraphDelta,
+            ) {
+                self.steps += 1;
+            }
+            fn on_halt(&mut self, status: &PolicyStatus) {
+                self.halts.push(status.clone());
+            }
+        }
+
+        let solve = |from: LocationAddr, to: LocationAddr| {
+            let mut calls = Calls::default();
+            solve_with_policy(
+                [(0, loc(0, 0)), (1, from)],
+                [(0, loc(0, 0)), (1, to)],
+                // Real, and an alias of a real one that must not block it.
+                [loc(1, 1), loc(1, 65538)],
+                index.clone(),
+                PolicyOptions {
+                    policy_path: path.clone(),
+                    ..PolicyOptions::default()
+                },
+                &mut calls,
+            )
+            .map(|result| (result, calls))
+        };
+
+        let here = loc(0, 1);
+        let (result, calls) = solve(here, here).expect("solve");
+        assert_eq!(result.status, PolicyStatus::Solved);
+        assert_eq!((calls.inits, calls.steps), (1, 1));
+        assert_eq!(calls.blocked, 1);
+
+        for nonexistent in [loc(0, 10), loc(2, 0), loc(1, 65536)] {
+            for (from, to) in [
+                (nonexistent, here),
+                (here, nonexistent),
+                (nonexistent, nonexistent),
+            ] {
+                let (result, calls) = solve(from, to).expect("solve");
+                assert_eq!(
+                    result.status,
+                    PolicyStatus::Unsolvable,
+                    "{from:?} -> {to:?}"
+                );
+                assert!(result.move_layers.is_empty());
+                assert_eq!(result.nodes_expanded, 0);
+                // A trace of the solve still opens and closes.
+                assert_eq!((calls.inits, calls.steps), (1, 0));
+                assert_eq!(calls.halts, [PolicyStatus::Unsolvable]);
+            }
+        }
+
+        // Two atoms at one location are a malformed request, at either end.
+        for (from, to) in [(loc(0, 0), here), (here, loc(0, 0))] {
+            let err = solve(from, to).err().expect("malformed").to_string();
+            assert!(err.contains("solve request"), "{err}");
+        }
     }
 }
