@@ -50,6 +50,23 @@ bv_70,rust_ids,builtin,rust,rust_solver,True,322.739584,182,182,0.0000000002,211
 bv_70,rust_loose_goal,builtin,rust,rust_solver,True,375.743333,81,81,0.0000004320,87,,,,,,,,"loose-goal entangling solver (LooseGoalCzPlacement), defaults"
 bv_70,rust_push_rotate,builtin,rust,rust_solver,True,336.622542,308,308,0.0000000000,0,,,,,,,,"complete rule-based router, not a search; expands no nodes"
 bv_70,rust_receding_horizon,builtin,rust,rust_solver,True,382.796375,78,78,0.0000005466,1835,,,,,,,,"receding-horizon loose-goal solver (RecedingHorizonCzPlacement), defaults"
+code422_physical_16,pipeline_default,builtin,rust,rust_solver,True,6252.857932,44,168,0.1822863475,987,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
+code422_physical_16,pipeline_route_all,builtin,rust,rust_solver,True,77987.303196,40,162,0.1988506593,41761,,,,,,,,pipeline_default with mover_selection=ROUTE_ALL
+code422_physical_16,rust_astar,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Compilation did not fully lower to Move IR; place.CZ statements remain.
+code422_physical_16,rust_astar_fallback,builtin,rust,rust_solver,True,267.202955,44,160,0.1867150737,314,,,,,,,,A* with Push and Rotate as the reliability net on failure
+code422_physical_16,rust_bfs,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Compilation did not fully lower to Move IR; place.CZ statements remain.
+code422_physical_16,rust_cascade_ids,builtin,rust,rust_solver,False,,,,,,,,,,,,,"IDS, then an A* refinement gated by the completion bound; error=Compilation did not fully lower to Move IR; place.CZ statements remain."
+code422_physical_16,rust_cascade_ids_ungated,builtin,rust,rust_solver,False,,,,,,,,,,,,,cascade-ids with the refinement's completion-bound gate off; error=Compilation did not fully lower to Move IR; place.CZ statements remain.
+code422_physical_16,rust_dfs,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Compilation did not fully lower to Move IR; place.CZ statements remain.
+code422_physical_16,rust_entropy_1,builtin,rust,rust_solver,True,213.790611,62,156,0.1385476489,42,,,,,,,,
+code422_physical_16,rust_entropy_10,builtin,rust,rust_solver,True,5797.987461,38,152,0.2120975070,2522,,,,,,,,
+code422_physical_16,rust_entropy_20,builtin,rust,rust_solver,True,6783.703929,38,152,0.2120975070,2354,,,,,,,,
+code422_physical_16,rust_entropy_5,builtin,rust,rust_solver,True,8159.155500,38,152,0.2120975070,1534,,,,,,,,
+code422_physical_16,rust_greedy,builtin,rust,rust_solver,False,,,,,,,,,,,,,first-solution Rust solve (non-optimal); Rust solver nodes_explored captured from solver output; error=Compilation did not fully lower to Move IR; place.CZ statements remain.
+code422_physical_16,rust_ids,builtin,rust,rust_solver,False,,,,,,,,,,,,,error=Compilation did not fully lower to Move IR; place.CZ statements remain.
+code422_physical_16,rust_loose_goal,builtin,rust,rust_solver,True,1011.560699,67,87,0.1563415369,68,,,,,,,,"loose-goal entangling solver (LooseGoalCzPlacement), defaults"
+code422_physical_16,rust_push_rotate,builtin,rust,rust_solver,True,186.384818,58,168,0.1431908505,0,,,,,,,,"complete rule-based router, not a search; expands no nodes"
+code422_physical_16,rust_receding_horizon,builtin,rust,rust_solver,True,3574.270601,61,90,0.1718287613,6069,,,,,,,,"receding-horizon loose-goal solver (RecedingHorizonCzPlacement), defaults"
 cz_layers_rand_10,pipeline_default,builtin,rust,rust_solver,True,290.591625,64,132,0.2569697026,2521,,,,,,,,shipped PhysicalPipeline default; knobs intentionally unpinned
 cz_layers_rand_10,pipeline_route_all,builtin,rust,rust_solver,True,1698.774708,56,132,0.2801072676,27612,,,,,,,,pipeline_default with mover_selection=ROUTE_ALL
 cz_layers_rand_10,rust_astar,builtin,rust,rust_solver,True,72.512292,84,122,0.2134554907,467,,,,,,,,
